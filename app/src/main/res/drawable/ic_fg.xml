@@ -1,0 +1,11 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- 시계 모양 -->
+    <path android:fillColor="#FFFFFF"
+        android:pathData="M54,30a24,24 0,1 1,0 48a24,24 0,1 1,0 -48z"/>
+    <path android:fillColor="#2F6FEB"
+        android:pathData="M54,35a19,19 0,1 1,0 38a19,19 0,1 1,0 -38z"/>
+    <path android:fillColor="#FFFFFF"
+        android:pathData="M52,40h4v14.2l9,6.2l-2.3,3.3l-10.7,-7.4z"/>
+</vector>
