@@ -59,16 +59,13 @@
     <div id="sumHours" class="sum-big">-</div>
     <div id="sumCount" class="muted small"></div>
     <div class="divider"></div>
-    <div class="sum-pay-row">
-      <div>
-        <div class="sum-label">예상 급여</div>
-        <div id="sumPay" class="sum-pay">-</div>
-      </div>
-      <label class="wage-box">
-        <span class="small muted">시급</span>
-        <span class="input-unit"><input id="wage" type="text" inputmode="numeric" placeholder="입력"><span>원</span></span>
-      </label>
-    </div>
+    <div class="sum-label">예상 급여</div>
+    <div id="sumPay" class="sum-pay">-</div>
+    <label class="wage-row">
+      <span class="sum-label">시급</span>
+      <span class="input-unit"><input id="wage" type="text" inputmode="numeric" maxlength="9" placeholder="입력" autocomplete="off"><span>원</span></span>
+    </label>
+    <div id="wageWarn" class="small msg" hidden>시급이 너무 커요. 다시 확인해 주세요.</div>
     <div id="placeSums" class="place-sums"></div>
   </section>
 

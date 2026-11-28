@@ -195,3 +195,17 @@ main { padding-bottom: 88px; }
 .cal-day .h { font-weight: 700; }
 .cdots { display: flex; gap: 3px; }
 .cdot { width: 6px; height: 6px; border-radius: 50%; }
+/* 시급 입력: 급여 아래 한 줄 */
+.wage-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; }
+.wage-row .input-unit { width: 150px; }
+.wage-row input { text-align: right; padding: 8px 10px; background: #fff; }
+.sum-pay { word-break: keep-all; overflow-wrap: anywhere; }
+/* 근무지별 합계 줄: 카드와 같은 배치 (왼쪽 이름/횟수, 오른쪽 시간/금액) */
+.place-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; background: #fff;
+  border-left: 5px solid #868E96; border-radius: 12px; padding: 12px 14px; }
+.place-row .pl-left, .place-row .pl-right { min-width: 0; }
+.place-row .pl-right { text-align: right; flex: none; }
+.place-row .pl-name { font-size: 17px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.place-row .pl-hours { font-size: 19px; font-weight: 800; white-space: nowrap; }
+.place-row .pl-sub { font-size: 15px; color: var(--muted); margin-top: 2px; white-space: nowrap; }
+.place-sums { gap: 8px; }

@@ -39,6 +39,8 @@
   }
   function unignore(id) { settings.ignored = settings.ignored.filter(function (x) { return x.id !== id; }); persist(); }
   settings.wage = Number(settings.wage) || 0;
+  var MAX_WAGE = 1000000; // 시급이 100만 원을 넘으면 잘못 들어간 값으로 봅니다.
+  if (settings.wage > MAX_WAGE || settings.wage < 0) settings.wage = 0;
   function persist() { savePref('settings', settings); }
 
   var mode = loadPref('mode', 'month');
@@ -315,8 +317,13 @@
     if (names.length < 2) return;
     names.forEach(function (n) {
       var row = el('div', 'place-row');
-      var l = el('span'); var dot = el('span', 'pdot'); dot.style.background = colorFor(n); l.appendChild(dot); l.appendChild(el('b', null, n)); l.appendChild(document.createTextNode(' · ' + byPlace[n].n + '번'));
-      var r = el('span', null, fmtMinutes(byPlace[n].min) + (wage > 0 ? ' · ' + fmtWon(byPlace[n].min / 60 * wage) : ''));
+      row.style.borderLeftColor = colorFor(n);
+      var l = el('div', 'pl-left');
+      l.appendChild(el('div', 'pl-name', n));
+      l.appendChild(el('div', 'pl-sub', byPlace[n].n + '번 근무'));
+      var r = el('div', 'pl-right');
+      r.appendChild(el('div', 'pl-hours', fmtMinutes(byPlace[n].min)));
+      if (wage > 0) r.appendChild(el('div', 'pl-sub', fmtWon(byPlace[n].min / 60 * wage)));
       row.appendChild(l); row.appendChild(r);
       row.style.cursor = 'pointer';
       row.addEventListener('click', function () { placeFilter = n; render(); });
@@ -819,11 +826,19 @@
   function bind() {
     var wageEl = $('wage');
     wageEl.value = settings.wage ? settings.wage.toLocaleString('ko-KR') : '';
+    // 입력 중에는 글자를 건드리지 않습니다. (입력 중에 쉼표를 넣으면 삼성 키보드에서 숫자가 중복될 수 있음)
     wageEl.addEventListener('input', function () {
-      var digits = this.value.replace(/[^0-9]/g, '');
-      settings.wage = digits ? Number(digits) : 0;
-      this.value = digits ? settings.wage.toLocaleString('ko-KR') : '';
+      var digits = this.value.replace(/[^0-9]/g, '').replace(/^0+/, '');
+      var n = digits ? Number(digits) : 0;
+      var bad = n > MAX_WAGE;
+      $('wageWarn').hidden = !bad;
+      settings.wage = bad ? 0 : n;
       persist(); render();
+    });
+    wageEl.addEventListener('focus', function () { this.value = this.value.replace(/[^0-9]/g, ''); });
+    wageEl.addEventListener('blur', function () {
+      this.value = settings.wage ? settings.wage.toLocaleString('ko-KR') : '';
+      $('wageWarn').hidden = true;
     });
 
     Array.prototype.forEach.call(document.querySelectorAll('.seg button[data-mode]'), function (b) {
