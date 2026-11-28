@@ -411,7 +411,7 @@
     info.appendChild(el('div', 'date' + (wd === 6 ? ' sat' : wd === 0 ? ' sun' : ''), mdw(s.day)));
     var meta = el('div', 'meta');
     if (showPlace) meta.appendChild(placeTag(s.place));
-    meta.appendChild(document.createTextNode(clock(s.start) + ' ~ ' + clock(s.end)));
+    meta.appendChild(el('span', 'tm', clock(s.start) + ' ~ ' + clock(s.end)));
     info.appendChild(meta);
     if (s.memo) info.appendChild(el('div', 'memo', s.memo));
     var right = el('div', 'hours');

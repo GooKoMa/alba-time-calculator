@@ -179,3 +179,7 @@ main { padding-bottom: 88px; }
 .toast { position: fixed; left: 50%; top: 70px; transform: translateX(-50%); z-index: 20; background: rgba(27,29,34,.88); color: #fff;
   padding: 10px 18px; border-radius: 20px; font-size: 16px; transition: opacity .4s; }
 .toast.hide { opacity: 0; }
+/* 근무지 이름표와 시간은 항상 한 줄 */
+.scard .meta { flex-wrap: nowrap; white-space: nowrap; gap: 0; }
+.scard .meta .ptag { flex: none; }
+.scard .meta .tm { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
