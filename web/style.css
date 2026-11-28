@@ -219,3 +219,5 @@ main { padding-bottom: 88px; }
 #dayList.tighter .scard .big { font-size: 19px; }
 #dayList.tighter .scard .big .bigm { font-size: 14px; }
 #dayList.tighter .scard .pay { font-size: 13px; }
+.ed-chip { height: 40px; }
+#edPlaceChips { margin-top: 10px; gap: 8px; }

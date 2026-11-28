@@ -663,11 +663,24 @@
     box.innerHTML = '';
     var cur = $('edPlace').value.trim();
     knownPlaces.filter(function (p) { return !settings.placeAlias[p]; }).slice(0, 8).forEach(function (p) {
-      var c = el('button', 'chip' + (cur === p ? ' on' : ''), p);
-      c.style.paddingRight = '12px';
+      var col = colorFor(p);
+      var c = el('button', 'chip pchip ed-chip');
+      var dot = el('span', 'pdot'); dot.style.background = col;
+      c.appendChild(dot); c.appendChild(document.createTextNode(p));
+      if (canonicalPlace(cur) === p) {
+        c.classList.add('on');
+        c.style.borderColor = col; c.style.background = tint(col); c.style.color = col;
+      }
       c.addEventListener('click', function () { $('edPlace').value = p; updatePreview(); });
       box.appendChild(c);
     });
+    // 고르는 근무지 색을 창 위쪽 줄과 입력칸에도 보여줍니다.
+    var col0 = cur ? colorFor(canonicalPlace(cur)) : '';
+    var known = cur && knownPlaces.indexOf(canonicalPlace(cur)) >= 0;
+    $('sheet').style.borderTop = known ? '6px solid ' + col0 : '';
+    $('edPlace').style.borderColor = known ? col0 : '';
+    $('edPlace').style.color = known ? col0 : '';
+    $('edPlace').style.fontWeight = known ? '700' : '';
   }
 
   function openSheetCommon(title) {
