@@ -15,7 +15,7 @@ android {
         versionCode runNumber
         versionName "1.0.${runNumber}"
         // 화면/계산 웹 코드를 받아올 주소. 비어 있으면 앱에 들어있는 화면만 씁니다.
-        buildConfigField "String", "REMOTE_URL", "\"https://26foscar-notebook.github.io/alba-time-calculator/\""
+        buildConfigField "String", "REMOTE_URL", "\"https://gookoma.github.io/alba-time-calculator/\""
     }
 
     buildFeatures {
