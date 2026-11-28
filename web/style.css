@@ -159,3 +159,17 @@ main { padding-bottom: 88px; }
 .top h1 { font-size: 19px; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .top > span { flex: none; display: flex; }
 .group-row .sat { color: #2563EB; } .group-row .sun { color: #DC2626; }
+/* 근무 카드 */
+.scard { display: flex; align-items: center; gap: 12px; background: #fff; border: 1px solid var(--line);
+  border-left: 6px solid #868E96; border-radius: 14px; padding: 16px 14px; margin-top: 10px; min-height: 88px; cursor: pointer; }
+.scard:active { background: var(--bg); }
+.scard .info { flex: 1; min-width: 0; }
+.scard .date { font-size: 18px; font-weight: 700; }
+.scard .date.sat { color: #2563EB; } .scard .date.sun { color: #DC2626; }
+.scard .meta { font-size: 16px; color: var(--muted); margin-top: 8px; display: flex; align-items: center; flex-wrap: wrap; gap: 2px; }
+.scard .memo { font-size: 15px; color: var(--muted); margin-top: 4px; }
+.scard .hours { text-align: right; flex: none; }
+.scard .big { font-size: 26px; font-weight: 800; letter-spacing: -0.5px; }
+.scard .pay { font-size: 15px; color: var(--muted); margin-top: 4px; }
+.scard.flash { animation: flash 1.2s ease-out; }
+.group-head { padding-top: 18px; }

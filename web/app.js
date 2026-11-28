@@ -394,32 +394,34 @@
       return;
     }
     if (settings.listView === 'place') { renderByPlace(list, shifts, wage); return; }
-    order.forEach(function (key) {
-      var d = days[key];
-      var wd = d.date.getDay();
-      var box = el('div', 'day');
-      box.id = 'day-' + key;
-      var head = el('div', 'day-head');
-      var left = el('span', wd === 6 ? 'sat' : wd === 0 ? 'sun' : '', mdw(d.date));
-      var right = el('span', null, fmtMinutes(d.min) + (wage > 0 ? ' · ' + fmtWon(d.min / 60 * wage) : ''));
-      head.appendChild(left); head.appendChild(right);
-      box.appendChild(head);
-      d.items.forEach(function (s) {
-        var row = el('div', 'shift');
-        row.style.borderLeftColor = colorFor(s.place);
-        row.setAttribute('role', 'button');
-        var t = el('span', 't');
-        t.appendChild(placeTag(s.place));
-        t.appendChild(document.createTextNode(clock(s.start) + '~' + clock(s.end)));
-        if (s.memo) t.appendChild(el('span', 'memo', ' ' + s.memo));
-        var v = el('span', 'v', fmtMinutes(s.min));
-        v.appendChild(el('span', 'edit', '✎'));
-        row.appendChild(t); row.appendChild(v);
-        row.addEventListener('click', function () { openEdit(s.ev, s, s.day); });
-        box.appendChild(row);
-      });
-      list.appendChild(box);
+    var seen = {};
+    shifts.forEach(function (s) {
+      var card = shiftCard(s, true, wage);
+      var key = ymd(s.day);
+      if (!seen[key]) { card.id = 'day-' + key; seen[key] = true; }
+      list.appendChild(card);
     });
+  }
+
+  // 근무 하나 = 카드 하나. 근무시간을 크게 보여줍니다.
+  function shiftCard(s, showPlace, wage) {
+    var card = el('div', 'scard');
+    card.setAttribute('role', 'button');
+    card.style.borderLeftColor = colorFor(s.place);
+    var info = el('div', 'info');
+    var wd = s.day.getDay();
+    info.appendChild(el('div', 'date' + (wd === 6 ? ' sat' : wd === 0 ? ' sun' : ''), mdw(s.day)));
+    var meta = el('div', 'meta');
+    if (showPlace) meta.appendChild(placeTag(s.place));
+    meta.appendChild(document.createTextNode(clock(s.start) + ' ~ ' + clock(s.end)));
+    info.appendChild(meta);
+    if (s.memo) info.appendChild(el('div', 'memo', s.memo));
+    var right = el('div', 'hours');
+    right.appendChild(el('div', 'big', fmtMinutes(s.min)));
+    if (wage > 0) right.appendChild(el('div', 'pay', fmtWon(s.min / 60 * wage)));
+    card.appendChild(info); card.appendChild(right);
+    card.addEventListener('click', function () { openEdit(s.ev, s, s.day); });
+    return card;
   }
 
   // 근무지별로 묶어서 보기
@@ -439,20 +441,7 @@
       var r = el('span', null, fmtMinutes(g.min) + (wage > 0 ? ' · ' + fmtWon(g.min / 60 * wage) : ''));
       head.appendChild(l); head.appendChild(r);
       list.appendChild(head);
-      g.items.forEach(function (s) {
-        var row = el('div', 'group-row');
-        row.style.borderLeftColor = colorFor(n);
-        var t = el('span');
-        var wd = s.day.getDay();
-        var d = el('span', wd === 6 ? 'sat' : wd === 0 ? 'sun' : '', mdw(s.day) + '  ');
-        t.appendChild(d);
-        t.appendChild(el('span', 'd', clock(s.start) + '~' + clock(s.end) + (s.memo ? ' ' + s.memo : '')));
-        var v = el('span', null, fmtMinutes(s.min));
-        v.appendChild(el('span', 'edit', ' ✎'));
-        row.appendChild(t); row.appendChild(v);
-        row.addEventListener('click', function () { openEdit(s.ev, s, s.day); });
-        list.appendChild(row);
-      });
+      g.items.forEach(function (s) { list.appendChild(shiftCard(s, false, wage)); });
     });
   }
 
