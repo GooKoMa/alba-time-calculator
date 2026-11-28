@@ -39,6 +39,51 @@ public class CalendarBridge {
     }
 
     @JavascriptInterface
+    public boolean hasWritePermission() {
+        return activity.hasWritePermission();
+    }
+
+    @JavascriptInterface
+    public void requestWritePermission() {
+        activity.askWritePermission();
+    }
+
+    /** 일정 하나의 시작/종료/제목을 캘린더 원본에서 고칩니다. 반복 일정은 고치지 않습니다. */
+    @JavascriptInterface
+    public String updateEvent(double eventId, double beginMs, double endMs, String title) {
+        try {
+            JSONObject res = new JSONObject();
+            if (!activity.hasWritePermission()) {
+                res.put("error", "no-permission");
+                return res.toString();
+            }
+            long id = (long) eventId;
+            Uri uri = ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, id);
+            try (Cursor c = activity.getContentResolver().query(uri,
+                    new String[]{CalendarContract.Events.RRULE}, null, null, null)) {
+                if (c == null || !c.moveToFirst()) {
+                    res.put("error", "not-found");
+                    return res.toString();
+                }
+                if (!c.isNull(0) && !c.getString(0).isEmpty()) {
+                    res.put("error", "recurring");
+                    return res.toString();
+                }
+            }
+            android.content.ContentValues v = new android.content.ContentValues();
+            v.put(CalendarContract.Events.DTSTART, (long) beginMs);
+            v.put(CalendarContract.Events.DTEND, (long) endMs);
+            if (title != null) v.put(CalendarContract.Events.TITLE, title);
+            int n = activity.getContentResolver().update(uri, v, null, null);
+            res.put("ok", n > 0);
+            if (n <= 0) res.put("error", "not-updated");
+            return res.toString();
+        } catch (Exception e) {
+            return errorJson(e);
+        }
+    }
+
+    @JavascriptInterface
     public void openSettings() {
         activity.openAppSettings();
     }
@@ -96,7 +141,8 @@ public class CalendarBridge {
                 CalendarContract.Instances.BEGIN,
                 CalendarContract.Instances.END,
                 CalendarContract.Instances.CALENDAR_ID,
-                CalendarContract.Instances.ALL_DAY
+                CalendarContract.Instances.ALL_DAY,
+                CalendarContract.Instances.RRULE
         };
         try (Cursor c = activity.getContentResolver().query(b.build(), cols, null, null,
                 CalendarContract.Instances.BEGIN + " ASC")) {
@@ -108,6 +154,7 @@ public class CalendarBridge {
                 o.put("end", c.getLong(3));
                 o.put("calendarId", c.getLong(4));
                 o.put("allDay", c.getInt(5) == 1);
+                o.put("recurring", !c.isNull(6) && !c.getString(6).isEmpty());
                 out.put(o);
             }
         } catch (Exception e) {

@@ -84,8 +84,17 @@ public class MainActivity extends Activity {
         return checkSelfPermission(Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED;
     }
 
+    boolean hasWritePermission() {
+        return checkSelfPermission(Manifest.permission.WRITE_CALENDAR) == PackageManager.PERMISSION_GRANTED;
+    }
+
     void askCalendarPermission() {
         runOnUiThread(() -> requestPermissions(new String[]{Manifest.permission.READ_CALENDAR}, REQ_CALENDAR));
+    }
+
+    void askWritePermission() {
+        runOnUiThread(() -> requestPermissions(new String[]{
+                Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR}, REQ_CALENDAR));
     }
 
     void openAppSettings() {
@@ -100,8 +109,9 @@ public class MainActivity extends Activity {
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == REQ_CALENDAR) {
-            boolean ok = grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
-            webView.evaluateJavascript("window.onAlbaPermission && window.onAlbaPermission(" + ok + ")", null);
+            boolean ok = hasCalendarPermission();
+            boolean write = hasWritePermission();
+            webView.evaluateJavascript("window.onAlbaPermission && window.onAlbaPermission(" + ok + "," + write + ")", null);
         }
     }
 
