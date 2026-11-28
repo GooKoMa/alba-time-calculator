@@ -44,7 +44,7 @@
   var mode = loadPref('mode', 'month');
   var anchor = startOfDay(new Date());
   var customFrom = null, customTo = null;
-  var query = '';
+  var placeFilter = ''; // 누른 근무지만 보기 ('' = 전체)
   var knownPlaces = [];
 
   // ---------- 날짜 도우미 ----------
@@ -201,13 +201,6 @@
     return { shifts: shifts, checks: checks };
   }
 
-  function matchesQuery(text) {
-    var words = query.split(',').map(function (s) { return s.trim().toLowerCase(); }).filter(Boolean);
-    if (!words.length) return true;
-    text = (text || '').toLowerCase();
-    return words.some(function (w) { return text.indexOf(w) >= 0; });
-  }
-
   // ---------- 그리기 ----------
   var $ = function (id) { return document.getElementById(id); };
   function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
@@ -227,7 +220,6 @@
       $('fromDate').value = ymd(range.start);
       $('toDate').value = ymd(addDays(range.end, -1));
     }
-    renderChips();
 
     if (!permitted) {
       $('sumHours').textContent = '-';
@@ -249,7 +241,11 @@
     var res = classify(readEvents(from, to));
 
     var inRange = function (x) { return x.day >= range.start && x.day < range.end; };
-    var allShifts = res.shifts.filter(function (s) { return matchesQuery(s.ev.title + ' ' + s.place); })
+    var rangePlaces = {};
+    res.shifts.forEach(function (s) { if (inRange(s)) rangePlaces[s.place] = (rangePlaces[s.place] || 0) + s.min; });
+    if (placeFilter && !rangePlaces[placeFilter]) rangePlaces[placeFilter] = 0;
+    renderPlaceFilter(Object.keys(rangePlaces).sort(function (a, b) { return rangePlaces[b] - rangePlaces[a]; }));
+    var allShifts = res.shifts.filter(function (s) { return !placeFilter || s.place === placeFilter; })
       .sort(function (a, b) { return a.day - b.day || a.start - b.start; });
     var shifts = allShifts.filter(inRange);
     var checks = res.checks.filter(inRange).sort(function (a, b) { return a.day - b.day; });
@@ -272,7 +268,7 @@
       byPlace[s.place].min += s.min; byPlace[s.place].n += 1;
     });
 
-    $('searchNote').textContent = query.trim() ? '· "' + query.trim() + '" 만' : '';
+    $('searchNote').textContent = placeFilter ? '· ' + placeFilter + '만' : '';
     $('sumHours').textContent = fmtMinutes(totalMin);
     $('sumCount').textContent = shifts.length ? '근무 ' + order.length + '일 · ' + shifts.length + '번' : '';
     if (wage > 0) {
@@ -322,6 +318,8 @@
       var l = el('span'); var dot = el('span', 'pdot'); dot.style.background = colorFor(n); l.appendChild(dot); l.appendChild(el('b', null, n)); l.appendChild(document.createTextNode(' · ' + byPlace[n].n + '번'));
       var r = el('span', null, fmtMinutes(byPlace[n].min) + (wage > 0 ? ' · ' + fmtWon(byPlace[n].min / 60 * wage) : ''));
       row.appendChild(l); row.appendChild(r);
+      row.style.cursor = 'pointer';
+      row.addEventListener('click', function () { placeFilter = n; render(); });
       box.appendChild(row);
     });
   }
@@ -390,7 +388,7 @@
       b.classList.toggle('on', b.dataset.view === settings.listView);
     });
     if (!shifts.length) {
-      list.innerHTML = '<div class="empty-msg">이 기간에 ' + (query.trim() ? '찾는 ' : '') + '근무가 없어요.<br>아래 ＋ 버튼으로 바로 넣을 수 있어요.</div>';
+      list.innerHTML = '<div class="empty-msg">이 기간에 ' + (placeFilter ? placeFilter + ' ' : '') + '근무가 없어요.<br>아래 ＋ 버튼으로 바로 넣을 수 있어요.</div>';
       return;
     }
     if (settings.listView === 'place') { renderByPlace(list, shifts, wage); return; }
@@ -556,31 +554,22 @@
     box.appendChild(g);
   }
 
-  // ---------- 자주 쓰는 키워드 ----------
-  function renderChips() {
+  // ---------- 근무지 골라 보기 ----------
+  function renderPlaceFilter(names) {
     var box = $('chips');
     box.innerHTML = '';
-    var q = query.trim();
-    $('favBtn').hidden = !q || settings.favorites.indexOf(q) >= 0;
-    settings.favorites.forEach(function (word) {
-      var chip = el('span', 'chip' + (q === word ? ' on' : ''));
-      var label = el('span', null, word);
-      label.style.cursor = 'pointer';
-      label.addEventListener('click', function () {
-        query = (q === word) ? '' : word;
-        $('search').value = query;
-        render();
-      });
-      var x = el('button', 'x', '×');
-      x.setAttribute('aria-label', word + ' 지우기');
-      x.addEventListener('click', function () {
-        settings.favorites = settings.favorites.filter(function (w) { return w !== word; });
-        persist(); render();
-      });
-      chip.appendChild(label); chip.appendChild(x);
-      box.appendChild(chip);
+    $('placeFilterCard').hidden = names.length < 2 && !placeFilter;
+    var all = el('button', 'chip pchip' + (!placeFilter ? ' on' : ''), '전체');
+    all.addEventListener('click', function () { placeFilter = ''; render(); });
+    box.appendChild(all);
+    names.forEach(function (n) {
+      var c = el('button', 'chip pchip' + (placeFilter === n ? ' on' : ''));
+      var dot = el('span', 'pdot'); dot.style.background = colorFor(n);
+      c.appendChild(dot); c.appendChild(document.createTextNode(n));
+      if (placeFilter === n) { c.style.borderColor = colorFor(n); c.style.background = tint(colorFor(n)); c.style.color = colorFor(n); }
+      c.addEventListener('click', function () { placeFilter = placeFilter === n ? '' : n; render(); });
+      box.appendChild(c);
     });
-    if (!settings.favorites.length && !q) box.appendChild(el('span', 'chip-hint', '검색어를 ☆ 저장하면 여기서 바로 눌러 찾을 수 있어요'));
   }
 
   // ---------- 근무 추가 / 고치기 ----------
@@ -800,13 +789,6 @@
       settings.wage = digits ? Number(digits) : 0;
       this.value = digits ? settings.wage.toLocaleString('ko-KR') : '';
       persist(); render();
-    });
-
-    $('search').addEventListener('input', function () { query = this.value; render(); });
-    $('favBtn').addEventListener('click', function () {
-      var q = query.trim();
-      if (q && settings.favorites.indexOf(q) < 0) { settings.favorites.push(q); persist(); }
-      render();
     });
 
     Array.prototype.forEach.call(document.querySelectorAll('.seg button[data-mode]'), function (b) {

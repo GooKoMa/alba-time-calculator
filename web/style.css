@@ -173,3 +173,4 @@ main { padding-bottom: 88px; }
 .scard .pay { font-size: 15px; color: var(--muted); margin-top: 4px; }
 .scard.flash { animation: flash 1.2s ease-out; }
 .group-head { padding-top: 18px; }
+.pchip { padding: 0 14px; height: 38px; font-size: 16px; cursor: pointer; color: var(--ink); }
