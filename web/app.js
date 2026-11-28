@@ -452,8 +452,15 @@
     $('manageView').hidden = false;
     renderManage();
     window.scrollTo(0, 0);
+    // 폰의 뒤로가기 버튼으로 이 화면만 닫히도록 기록을 하나 남깁니다.
+    history.pushState({ alba: 'manage' }, '');
   }
   function closeManage() {
+    if (history.state && history.state.alba === 'manage') history.back(); // popstate 에서 닫힘
+    else hideManage();
+  }
+  function hideManage() {
+    if ($('manageView').hidden) return;
     $('manageView').hidden = true;
     $('mainView').hidden = false;
     $('addBtn').hidden = false;
@@ -637,6 +644,7 @@
     $('sheetBg').hidden = false;
     $('sheet').hidden = false;
     updatePreview();
+    history.pushState({ alba: 'sheet' }, '');
   }
 
   function setSaveEnabled(ok) { $('edSave').disabled = !ok; $('edSave').style.opacity = ok ? 1 : 0.4; }
@@ -717,6 +725,10 @@
   }
 
   function closeSheet() {
+    if (history.state && history.state.alba === 'sheet') history.back(); // popstate 에서도 한 번 더 닫힘(무해)
+    hideSheet();
+  }
+  function hideSheet() {
     $('sheetBg').hidden = true;
     $('sheet').hidden = true;
     sheet = null;
@@ -845,6 +857,11 @@
     });
     $('manageBtn').addEventListener('click', openManage);
     $('manageBack').addEventListener('click', closeManage);
+    // 폰 뒤로가기: 열린 창(고치기/분류 관리)을 먼저 닫습니다.
+    window.addEventListener('popstate', function () {
+      if (!$('sheet').hidden) { hideSheet(); return; }
+      if (!$('manageView').hidden) hideManage();
+    });
     ['edStart', 'edEnd', 'edPlace', 'edMemo'].forEach(function (id) { $(id).addEventListener('input', updatePreview); });
     $('edCancel').addEventListener('click', closeSheet);
     $('sheetBg').addEventListener('click', closeSheet);
