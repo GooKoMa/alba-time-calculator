@@ -406,6 +406,32 @@
       if (!seen[key]) { card.id = 'day-' + key; seen[key] = true; }
       list.appendChild(card);
     });
+    fitCards();
+  }
+
+  // 폰 글자 크기 설정이 커서 카드가 비좁으면 오른쪽 숫자를 모든 카드에서 똑같이 조금 줄입니다.
+  function fitCards() {
+    var cards = document.querySelectorAll('.scard');
+    var list = $('dayList');
+    list.classList.remove('tight', 'tighter');
+    var cramped = function () {
+      return Array.prototype.some.call(cards, function (c) {
+        var info = c.querySelector('.info');
+        return info.scrollWidth > info.clientWidth + 1 || c.scrollWidth > c.clientWidth + 1;
+      });
+    };
+    if (cramped()) list.classList.add('tight');
+    if (cramped()) list.classList.add('tighter');
+  }
+
+  // "7시간 30분" → "7시간"은 크게, "30분"은 한 단계 작게 같은 줄에
+  function bigHours(min) {
+    var h = Math.floor(min / 60), m = Math.round(min % 60);
+    if (m === 60) { h += 1; m = 0; }
+    var box = el('div', 'big');
+    if (h > 0) box.appendChild(document.createTextNode(h + '시간'));
+    if (m > 0) box.appendChild(el('span', 'bigm', (h > 0 ? ' ' : '') + m + '분'));
+    return box;
   }
 
   // 근무 하나 = 카드 하나. 근무시간을 크게 보여줍니다.
@@ -424,7 +450,7 @@
       info.appendChild(pl);
     }
     var right = el('div', 'hours');
-    right.appendChild(el('div', 'big', fmtMinutes(s.min)));
+    right.appendChild(bigHours(s.min));
     if (wage > 0) right.appendChild(el('div', 'pay', fmtWon(s.min / 60 * wage)));
     card.appendChild(info); card.appendChild(right);
     card.addEventListener('click', function () { openEdit(s.ev, s, s.day); });
@@ -450,6 +476,7 @@
       list.appendChild(head);
       g.items.forEach(function (s) { list.appendChild(shiftCard(s, false, wage)); });
     });
+    fitCards();
   }
 
   // ---------- 분류 관리 (별도 화면) ----------

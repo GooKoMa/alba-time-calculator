@@ -209,3 +209,13 @@ main { padding-bottom: 88px; }
 .place-row .pl-hours { font-size: 19px; font-weight: 800; white-space: nowrap; }
 .place-row .pl-sub { font-size: 15px; color: var(--muted); margin-top: 2px; white-space: nowrap; }
 .place-sums { gap: 8px; }
+/* 카드 왼쪽은 절대 줄바꿈하지 않고, 오른쪽 분 단위는 작게 */
+.scard .date, .scard .tm { white-space: nowrap; }
+.scard .info { flex: 1 1 auto; }
+.scard .big { white-space: nowrap; }
+.scard .big .bigm { font-size: 18px; font-weight: 700; letter-spacing: 0; }
+#dayList.tight .scard .big { font-size: 22px; }
+#dayList.tight .scard .big .bigm { font-size: 16px; }
+#dayList.tighter .scard .big { font-size: 19px; }
+#dayList.tighter .scard .big .bigm { font-size: 14px; }
+#dayList.tighter .scard .pay { font-size: 13px; }
