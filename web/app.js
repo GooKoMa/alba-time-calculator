@@ -409,11 +409,13 @@
     var info = el('div', 'info');
     var wd = s.day.getDay();
     info.appendChild(el('div', 'date' + (wd === 6 ? ' sat' : wd === 0 ? ' sun' : ''), mdw(s.day)));
-    var meta = el('div', 'meta');
-    if (showPlace) meta.appendChild(placeTag(s.place));
-    meta.appendChild(el('span', 'tm', clock(s.start) + ' ~ ' + clock(s.end)));
-    info.appendChild(meta);
-    if (s.memo) info.appendChild(el('div', 'memo', s.memo));
+    info.appendChild(el('div', 'tm', clock(s.start) + ' ~ ' + clock(s.end)));
+    if (showPlace || s.memo) {
+      var pl = el('div', 'pl');
+      if (showPlace) pl.appendChild(placeTag(s.place));
+      if (s.memo) pl.appendChild(el('span', 'memo', s.memo));
+      info.appendChild(pl);
+    }
     var right = el('div', 'hours');
     right.appendChild(el('div', 'big', fmtMinutes(s.min)));
     if (wage > 0) right.appendChild(el('div', 'pay', fmtWon(s.min / 60 * wage)));
@@ -513,7 +515,12 @@
     var box = $('calendar');
     box.innerHTML = '';
     var perDay = {}, warnDay = {};
-    shifts.forEach(function (s) { var k = ymd(s.day); perDay[k] = (perDay[k] || 0) + s.min; });
+    var dayPlaces = {};
+    shifts.forEach(function (s) {
+      var k = ymd(s.day); perDay[k] = (perDay[k] || 0) + s.min;
+      dayPlaces[k] = dayPlaces[k] || {};
+      dayPlaces[k][s.place] = (dayPlaces[k][s.place] || 0) + s.min;
+    });
     checks.forEach(function (c) { warnDay[ymd(c.day)] = true; });
     var head = el('div', 'cal-head');
     head.appendChild(el('span', 'cal-title', grid.month.getFullYear() + '년 ' + (grid.month.getMonth() + 1) + '월'));
@@ -535,8 +542,24 @@
         var cell = el('button', cls.join(' '));
         cell.appendChild(el('span', 'n', day.getDate()));
         var label = inR && perDay[k] ? fmtShort(perDay[k]) : '';
-        var h = el('span', 'h' + (inR && warnDay[k] && !perDay[k] ? ' warn' : ''), label + (inR && warnDay[k] ? (label ? ' !' : '!') : ''));
+        if (inR && perDay[k]) {
+          // 그날 가장 오래 일한 근무지 색으로 칠하고, 여러 곳이면 점으로 같이 보여줍니다.
+          var ps = Object.keys(dayPlaces[k]).sort(function (a, b) { return dayPlaces[k][b] - dayPlaces[k][a]; });
+          var c0 = colorFor(ps[0]);
+          cell.style.background = tint(c0);
+          cell.style.boxShadow = 'inset 0 -3px 0 ' + c0;
+          cell.dataset.color = c0;
+          if (ps.length > 1) {
+            var dots = el('span', 'cdots');
+            ps.forEach(function (p) { var d = el('span', 'cdot'); d.style.background = colorFor(p); dots.appendChild(d); });
+            cell.dots = dots;
+          }
+        }
+        var h = el('span', 'h', label);
+        if (inR && warnDay[k]) { var w = el('span', 'warn', (label ? ' ' : '') + '!'); w.style.color = '#DC2626'; h.appendChild(w); }
+        if (cell.dataset.color) h.style.color = cell.dataset.color;
         cell.appendChild(h);
+        if (cell.dots) cell.appendChild(cell.dots);
         cell.addEventListener('click', function () {
           if (!inR) { if (mode !== 'custom') { anchor = day; render(); } return; }
           if (settings.listView === 'place' && perDay[k]) { settings.listView = 'date'; persist(); render(); }

@@ -183,3 +183,15 @@ main { padding-bottom: 88px; }
 .scard .meta { flex-wrap: nowrap; white-space: nowrap; gap: 0; }
 .scard .meta .ptag { flex: none; }
 .scard .meta .tm { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* 근무 카드 왼쪽: 날짜 / 시간 / 근무지 세 줄 */
+.scard .date { line-height: 1.25; }
+.scard .tm { font-size: 17px; color: #4B5563; margin-top: 6px; line-height: 1.3; font-variant-numeric: tabular-nums; }
+.scard .pl { display: flex; align-items: center; gap: 8px; margin-top: 10px; min-width: 0; }
+.scard .pl .ptag { margin-right: 0; flex: none; }
+.scard .pl .memo { margin-top: 0; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.scard { padding: 16px 16px 16px 14px; }
+/* 달력: 근무지 색 */
+.cal-day.work { background: transparent; }
+.cal-day .h { font-weight: 700; }
+.cdots { display: flex; gap: 3px; }
+.cdot { width: 6px; height: 6px; border-radius: 50%; }
