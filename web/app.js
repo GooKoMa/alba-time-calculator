@@ -4,7 +4,7 @@
 (function () {
   'use strict';
 
-  var WEB_VERSION = '1.2';
+  var WEB_VERSION = '1.3';
   var RELEASES_URL = 'https://github.com/GooKoMa/alba-time-calculator/releases/latest';
   var native = window.AlbaNative || null;
   var WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
@@ -29,7 +29,15 @@
   ensure('favorites', []);
   ensure('placeAlias', {});      // {"신성점": "신성"}
   ensure('placeDistinct', []);   // ["신성|신성점"] 다른 곳이라고 답한 쌍
-  ensure('ignored', []);         // 근무가 아니라고 한 일정 id
+  ensure('ignored', []);         // 근무가 아니라고 한 일정 [{id, title, day}]
+  ensure('listView', 'date');    // 목록 보기: date(날짜순) | place(근무지별)
+  settings.ignored = settings.ignored.map(function (x) { return typeof x === 'object' ? x : { id: x, title: '', day: '' }; });
+  function isIgnored(id) { return settings.ignored.some(function (x) { return x.id === id; }); }
+  function ignore(ev, day) {
+    if (!isIgnored(ev.id)) settings.ignored.push({ id: ev.id, title: ev.title || '', day: day ? ymd(day) : '' });
+    persist();
+  }
+  function unignore(id) { settings.ignored = settings.ignored.filter(function (x) { return x.id !== id; }); persist(); }
   settings.wage = Number(settings.wage) || 0;
   function persist() { savePref('settings', settings); }
 
@@ -168,7 +176,7 @@
   function classify(events) {
     var shifts = [], unknown = [];
     events.forEach(function (ev) {
-      if (settings.ignored.indexOf(ev.id) >= 0) return;
+      if (isIgnored(ev.id)) return;
       var p = parseTitle(ev.title);
       var day = dateOf(ev);
       if (p) {
@@ -208,7 +216,7 @@
     var permitted = hasPermission();
     $('permCard').hidden = permitted;
 
-    Array.prototype.forEach.call(document.querySelectorAll('.seg button'), function (b) {
+    Array.prototype.forEach.call(document.querySelectorAll('.seg button[data-mode]'), function (b) {
       b.classList.toggle('on', b.dataset.mode === mode);
     });
     var range = currentRange();
@@ -290,6 +298,20 @@
     if (changed) savePref('places', knownPlaces);
   }
 
+  var PALETTE = ['#2F6FEB', '#E8590C', '#2B8A3E', '#AE3EC9', '#C2255C', '#0C8599', '#5F3DC4', '#B08900'];
+  function colorFor(place) {
+    var list = knownPlaces.filter(function (p) { return !settings.placeAlias[p]; });
+    var i = list.indexOf(place);
+    return i < 0 ? '#868E96' : PALETTE[i % PALETTE.length];
+  }
+  function tint(hex) { return hex + '1F'; } // 12% 투명도
+  function placeTag(place) {
+    var t = el('span', 'ptag', place);
+    var c = colorFor(place);
+    t.style.color = c; t.style.background = tint(c);
+    return t;
+  }
+
   function renderPlaceSums(byPlace, wage) {
     var box = $('placeSums');
     box.innerHTML = '';
@@ -297,7 +319,7 @@
     if (names.length < 2) return;
     names.forEach(function (n) {
       var row = el('div', 'place-row');
-      var l = el('span'); l.appendChild(el('b', null, n)); l.appendChild(document.createTextNode(' · ' + byPlace[n].n + '번'));
+      var l = el('span'); var dot = el('span', 'pdot'); dot.style.background = colorFor(n); l.appendChild(dot); l.appendChild(el('b', null, n)); l.appendChild(document.createTextNode(' · ' + byPlace[n].n + '번'));
       var r = el('span', null, fmtMinutes(byPlace[n].min) + (wage > 0 ? ' · ' + fmtWon(byPlace[n].min / 60 * wage) : ''));
       row.appendChild(l); row.appendChild(r);
       box.appendChild(row);
@@ -355,7 +377,7 @@
       var fix = el('button', 'btn primary', '고치기');
       fix.addEventListener('click', function () { openEdit(c.ev, null, c.day); });
       var ign = el('button', 'btn', '근무 아님');
-      ign.addEventListener('click', function () { settings.ignored.push(c.ev.id); persist(); render(); });
+      ign.addEventListener('click', function () { ignore(c.ev, c.day); render(); });
       row.appendChild(t); row.appendChild(fix); row.appendChild(ign);
       box.appendChild(row);
     });
@@ -364,10 +386,14 @@
   function renderList(shifts, days, order, wage) {
     var list = $('dayList');
     list.innerHTML = '';
+    Array.prototype.forEach.call(document.querySelectorAll('#viewSeg button'), function (b) {
+      b.classList.toggle('on', b.dataset.view === settings.listView);
+    });
     if (!shifts.length) {
-      list.innerHTML = '<div class="empty-msg">이 기간에 ' + (query.trim() ? '찾는 ' : '') + '근무가 없어요.<br>아래 ＋ 근무 추가로 바로 넣을 수 있어요.</div>';
+      list.innerHTML = '<div class="empty-msg">이 기간에 ' + (query.trim() ? '찾는 ' : '') + '근무가 없어요.<br>아래 ＋ 버튼으로 바로 넣을 수 있어요.</div>';
       return;
     }
+    if (settings.listView === 'place') { renderByPlace(list, shifts, wage); return; }
     order.forEach(function (key) {
       var d = days[key];
       var wd = d.date.getDay();
@@ -380,10 +406,11 @@
       box.appendChild(head);
       d.items.forEach(function (s) {
         var row = el('div', 'shift');
+        row.style.borderLeftColor = colorFor(s.place);
         row.setAttribute('role', 'button');
         var t = el('span', 't');
-        t.appendChild(document.createTextNode(clock(s.start) + '~' + clock(s.end) + '  '));
-        t.appendChild(el('span', 'place', s.place));
+        t.appendChild(placeTag(s.place));
+        t.appendChild(document.createTextNode(clock(s.start) + '~' + clock(s.end)));
         if (s.memo) t.appendChild(el('span', 'memo', ' ' + s.memo));
         var v = el('span', 'v', fmtMinutes(s.min));
         v.appendChild(el('span', 'edit', '✎'));
@@ -392,6 +419,97 @@
         box.appendChild(row);
       });
       list.appendChild(box);
+    });
+  }
+
+  // 근무지별로 묶어서 보기
+  function renderByPlace(list, shifts, wage) {
+    var groups = {}, names = [];
+    shifts.forEach(function (s) {
+      if (!groups[s.place]) { groups[s.place] = { min: 0, items: [] }; names.push(s.place); }
+      groups[s.place].min += s.min;
+      groups[s.place].items.push(s);
+    });
+    names.sort(function (a, b) { return groups[b].min - groups[a].min; });
+    names.forEach(function (n) {
+      var g = groups[n];
+      var head = el('div', 'group-head');
+      var l = el('span'); var dot = el('span', 'pdot'); dot.style.background = colorFor(n);
+      l.appendChild(dot); l.appendChild(document.createTextNode(n + ' · ' + g.items.length + '번'));
+      var r = el('span', null, fmtMinutes(g.min) + (wage > 0 ? ' · ' + fmtWon(g.min / 60 * wage) : ''));
+      head.appendChild(l); head.appendChild(r);
+      list.appendChild(head);
+      g.items.forEach(function (s) {
+        var row = el('div', 'group-row');
+        row.style.borderLeftColor = colorFor(n);
+        var t = el('span');
+        var wd = s.day.getDay();
+        var d = el('span', wd === 6 ? 'sat' : wd === 0 ? 'sun' : '', mdw(s.day) + '  ');
+        t.appendChild(d);
+        t.appendChild(el('span', 'd', clock(s.start) + '~' + clock(s.end) + (s.memo ? ' ' + s.memo : '')));
+        var v = el('span', null, fmtMinutes(s.min));
+        v.appendChild(el('span', 'edit', ' ✎'));
+        row.appendChild(t); row.appendChild(v);
+        row.addEventListener('click', function () { openEdit(s.ev, s, s.day); });
+        list.appendChild(row);
+      });
+    });
+  }
+
+  // ---------- 분류 관리 (별도 화면) ----------
+  function openManage() {
+    $('mainView').hidden = true;
+    $('addBtn').hidden = true;
+    $('manageView').hidden = false;
+    renderManage();
+    window.scrollTo(0, 0);
+  }
+  function closeManage() {
+    $('manageView').hidden = true;
+    $('mainView').hidden = false;
+    $('addBtn').hidden = false;
+    render();
+  }
+  function manageItem(box, title, sub, btnText, onClick) {
+    var row = el('div', 'manage-item');
+    var t = el('div', 'ct');
+    if (sub) t.appendChild(el('span', 'd', sub));
+    t.appendChild(document.createTextNode(title));
+    var b = el('button', 'btn', btnText);
+    b.addEventListener('click', onClick);
+    row.appendChild(t); row.appendChild(b);
+    box.appendChild(row);
+  }
+  function renderManage() {
+    var ig = $('mgIgnored'); ig.innerHTML = '';
+    if (!settings.ignored.length) ig.appendChild(el('p', 'muted', '없어요.'));
+    settings.ignored.slice().reverse().forEach(function (x) {
+      var sub = x.day ? mdw(parseYmd(x.day)) : '';
+      manageItem(ig, x.title || '(예전에 뺀 일정)', sub, '되돌리기', function () { unignore(x.id); renderManage(); });
+    });
+    var al = $('mgAlias'); al.innerHTML = '';
+    var aliases = Object.keys(settings.placeAlias);
+    if (!aliases.length) al.appendChild(el('p', 'muted', '없어요.'));
+    aliases.forEach(function (from) {
+      manageItem(al, '"' + from + '" → "' + settings.placeAlias[from] + '"', '', '따로 계산', function () {
+        var to = settings.placeAlias[from];
+        delete settings.placeAlias[from];
+        var key = [from, to].sort().join('|');
+        if (settings.placeDistinct.indexOf(key) < 0) settings.placeDistinct.push(key);
+        persist(); renderManage();
+      });
+    });
+    var ds = $('mgDistinct'); ds.innerHTML = '';
+    if (!settings.placeDistinct.length) ds.appendChild(el('p', 'muted', '없어요.'));
+    settings.placeDistinct.forEach(function (key) {
+      var pr = key.split('|');
+      manageItem(ds, '"' + pr[0] + '"와 "' + pr[1] + '"', '', '합치기', function () {
+        settings.placeDistinct = settings.placeDistinct.filter(function (k) { return k !== key; });
+        // 이름이 짧은 쪽으로 합칩니다.
+        var keep = pr[0].length <= pr[1].length ? pr[0] : pr[1], drop = keep === pr[0] ? pr[1] : pr[0];
+        settings.placeAlias[drop] = keep;
+        persist(); renderManage();
+      });
     });
   }
 
@@ -412,7 +530,7 @@
     checks.forEach(function (c) { warnDay[ymd(c.day)] = true; });
     var head = el('div', 'cal-head');
     head.appendChild(el('span', 'cal-title', grid.month.getFullYear() + '년 ' + (grid.month.getMonth() + 1) + '월'));
-    head.appendChild(el('span', 'muted small', '숫자는 근무시간 · 빨간 !는 확인 필요'));
+    head.appendChild(el('span', 'muted small', '! = 확인 필요'));
     box.appendChild(head);
     var g = el('div', 'cal-grid');
     WEEKDAYS.forEach(function (w, i) { g.appendChild(el('div', 'cal-wd' + (i === 0 ? ' sun' : i === 6 ? ' sat' : ''), w)); });
@@ -434,6 +552,7 @@
         cell.appendChild(h);
         cell.addEventListener('click', function () {
           if (!inR) { if (mode !== 'custom') { anchor = day; render(); } return; }
+          if (settings.listView === 'place' && perDay[k]) { settings.listView = 'date'; persist(); render(); }
           var target = $('day-' + k);
           if (target) {
             target.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -664,8 +783,7 @@
     if (needWrite()) return;
     var r2 = call(function () { return native.updateEvent(ev.id, nb, ne, title); });
     if (r2.ok) {
-      settings.ignored = settings.ignored.filter(function (x) { return x !== ev.id; });
-      persist(); closeSheet(); render();
+      unignore(ev.id); closeSheet(); render();
     } else showSheetMsg(explain(r2));
   }
 
@@ -702,7 +820,7 @@
       render();
     });
 
-    Array.prototype.forEach.call(document.querySelectorAll('.seg button'), function (b) {
+    Array.prototype.forEach.call(document.querySelectorAll('.seg button[data-mode]'), function (b) {
       b.addEventListener('click', function () {
         if (b.dataset.mode === 'custom' && mode !== 'custom') {
           var r = currentRange();
@@ -722,6 +840,11 @@
     $('refreshBtn').addEventListener('click', render);
 
     $('addBtn').addEventListener('click', function () { openAdd(null); });
+    Array.prototype.forEach.call(document.querySelectorAll('#viewSeg button'), function (b) {
+      b.addEventListener('click', function () { settings.listView = b.dataset.view; persist(); render(); });
+    });
+    $('manageBtn').addEventListener('click', openManage);
+    $('manageBack').addEventListener('click', closeManage);
     ['edStart', 'edEnd', 'edPlace', 'edMemo'].forEach(function (id) { $(id).addEventListener('input', updatePreview); });
     $('edCancel').addEventListener('click', closeSheet);
     $('sheetBg').addEventListener('click', closeSheet);
@@ -729,7 +852,7 @@
     $('edDelete').addEventListener('click', deleteSheet);
     $('edNotWork').addEventListener('click', function () {
       if (!sheet || !sheet.ev) return;
-      settings.ignored.push(sheet.ev.id); persist(); closeSheet(); render();
+      ignore(sheet.ev, sheet.shift ? sheet.shift.day : parseYmd($('edDate').value)); closeSheet(); render();
     });
 
     var asked = false;

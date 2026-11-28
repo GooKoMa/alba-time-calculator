@@ -10,10 +10,13 @@
 <body>
 <header class="top">
   <h1>동글이어무니용알바시간계산기</h1>
-  <button id="refreshBtn" class="icon-btn" aria-label="새로고침" title="새로고침">↻</button>
+  <span>
+    <button id="manageBtn" class="icon-btn" aria-label="분류 관리" title="분류 관리">⚙</button>
+    <button id="refreshBtn" class="icon-btn" aria-label="새로고침" title="새로고침">↻</button>
+  </span>
 </header>
 
-<main>
+<main id="mainView">
   <div id="previewBanner" class="banner info" hidden>
     미리보기 모드예요. 폰 앱에서는 내 캘린더 일정으로 계산돼요.
   </div>
@@ -81,11 +84,36 @@
   </section>
 
   <section class="card">
-    <div class="list-head">날짜별 목록 <span class="muted small">· 누르면 고칠 수 있어요</span></div>
+    <div class="list-head-row">
+      <div class="list-head">목록</div>
+      <div id="viewSeg" class="seg mini">
+        <button data-view="date">날짜순</button>
+        <button data-view="place">근무지별</button>
+      </div>
+    </div>
+    <p class="muted small" style="margin:0 0 4px">누르면 고칠 수 있어요</p>
     <div id="dayList"></div>
   </section>
 
   <p id="footer" class="muted small center"></p>
+</main>
+
+<main id="manageView" hidden>
+  <button id="manageBack" class="back-btn">◀ 돌아가기</button>
+  <h2 style="margin:4px 0 4px">분류 관리</h2>
+  <p class="muted small" style="margin:0 0 12px">잘못 분류한 걸 여기서 되돌릴 수 있어요. 캘린더 원본은 바뀌지 않아요.</p>
+  <section class="card manage-sec">
+    <div class="list-head">근무 아님으로 뺀 일정</div>
+    <div id="mgIgnored"></div>
+  </section>
+  <section class="card manage-sec">
+    <div class="list-head">합친 근무지</div>
+    <div id="mgAlias"></div>
+  </section>
+  <section class="card manage-sec">
+    <div class="list-head">다른 곳이라고 한 근무지</div>
+    <div id="mgDistinct"></div>
+  </section>
 </main>
 
 <button id="addBtn" class="fab">＋ 근무일정 추가</button>
