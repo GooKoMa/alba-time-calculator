@@ -808,7 +808,13 @@
     $('nextBtn').addEventListener('click', function () { step(1); });
     $('fromDate').addEventListener('change', function () { if (this.value) { customFrom = parseYmd(this.value); render(); } });
     $('toDate').addEventListener('change', function () { if (this.value) { customTo = parseYmd(this.value); render(); } });
-    $('refreshBtn').addEventListener('click', render);
+    // 새로고침: 화면 파일까지 새로 받아서 다시 엽니다 (캘린더도 다시 읽음).
+    $('refreshBtn').addEventListener('click', function () {
+      $('refreshBtn').classList.add('spin');
+      try { sessionStorage.setItem('alba.refreshed', '1'); } catch (e) { /* 무시 */ }
+      if (location.protocol === 'https:') location.replace(location.pathname + '?t=' + Date.now());
+      else location.reload();
+    });
 
     $('addBtn').addEventListener('click', function () { openAdd(null); });
     Array.prototype.forEach.call(document.querySelectorAll('#viewSeg button'), function (b) {
@@ -871,6 +877,13 @@
     }).filter(function (ev) { return !ev.deleted; });
   }
 
+  function toast(text) {
+    var t = el('div', 'toast', text);
+    document.body.appendChild(t);
+    setTimeout(function () { t.classList.add('hide'); }, 1400);
+    setTimeout(function () { t.remove(); }, 1900);
+  }
+
   // ---------- 시작 ----------
   function start() {
     knownPlaces = loadPref('places', []);
@@ -880,6 +893,12 @@
     $('footer').textContent = '화면 ' + WEB_VERSION + appV;
     bind();
     render();
+    try {
+      if (sessionStorage.getItem('alba.refreshed')) {
+        sessionStorage.removeItem('alba.refreshed');
+        toast('새로고침했어요');
+      }
+    } catch (e) { /* 무시 */ }
     if (native && !native.hasPermission()) native.requestPermission();
   }
 

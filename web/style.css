@@ -174,3 +174,8 @@ main { padding-bottom: 88px; }
 .scard.flash { animation: flash 1.2s ease-out; }
 .group-head { padding-top: 18px; }
 .pchip { padding: 0 14px; height: 38px; font-size: 16px; cursor: pointer; color: var(--ink); }
+.icon-btn.spin { animation: spin .6s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.toast { position: fixed; left: 50%; top: 70px; transform: translateX(-50%); z-index: 20; background: rgba(27,29,34,.88); color: #fff;
+  padding: 10px 18px; border-radius: 20px; font-size: 16px; transition: opacity .4s; }
+.toast.hide { opacity: 0; }
