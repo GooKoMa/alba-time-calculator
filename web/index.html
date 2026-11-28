@@ -44,20 +44,16 @@
 
   <section class="card">
     <div class="search-row">
-      <input id="search" type="search" placeholder="키워드로 찾기 (예: 카페)" autocomplete="off">
+      <input id="search" type="search" placeholder="키워드로 찾기 (예: 레이크)" autocomplete="off">
       <button id="favBtn" class="btn small-btn" hidden>☆ 저장</button>
     </div>
     <div id="chips" class="chips"></div>
   </section>
 
   <section class="card summary">
-    <div class="sum-top">
-      <div>
-        <div class="sum-label">총 근무시간 <span id="searchNote" class="small"></span></div>
-        <div id="sumHours" class="sum-big">-</div>
-        <div id="sumCount" class="muted small"></div>
-      </div>
-    </div>
+    <div class="sum-label">총 근무시간 <span id="searchNote" class="small"></span></div>
+    <div id="sumHours" class="sum-big">-</div>
+    <div id="sumCount" class="muted small"></div>
     <div class="divider"></div>
     <div class="sum-pay-row">
       <div>
@@ -69,6 +65,15 @@
         <span class="input-unit"><input id="wage" type="text" inputmode="numeric" placeholder="입력"><span>원</span></span>
       </label>
     </div>
+    <div id="placeSums" class="place-sums"></div>
+  </section>
+
+  <section id="mergeCard" class="card banner info" hidden></section>
+
+  <section id="checkCard" class="card check" hidden>
+    <div class="list-head">확인 필요 <span id="checkCount" class="badge"></span></div>
+    <p class="small muted">제목에서 근무시간을 못 읽은 일정이에요. 눌러서 고치면 캘린더에도 저장돼요.</p>
+    <div id="checkList"></div>
   </section>
 
   <section class="card">
@@ -76,31 +81,47 @@
   </section>
 
   <section class="card">
-    <div class="list-head">날짜별 목록 <span class="muted small">· 일정을 누르면 고칠 수 있어요</span></div>
+    <div class="list-head">날짜별 목록 <span class="muted small">· 누르면 고칠 수 있어요</span></div>
     <div id="dayList"></div>
   </section>
 
   <p id="footer" class="muted small center"></p>
 </main>
 
+<button id="addBtn" class="fab">＋ 근무 추가</button>
+
 <div id="sheetBg" class="sheet-bg" hidden></div>
 <section id="sheet" class="sheet" hidden aria-modal="true" role="dialog">
-  <div class="sheet-title">일정 고치기</div>
-  <div class="field">
-    <label class="label" for="edTitle">제목</label>
-    <input id="edTitle" type="text">
-  </div>
+  <div id="sheetTitle" class="sheet-title">근무 고치기</div>
+  <div id="edOriginal" class="small muted orig"></div>
   <div class="field">
     <label class="label" for="edDate">날짜</label>
     <input id="edDate" type="date">
   </div>
   <div class="field two">
-    <div><label class="label" for="edStart">시작</label><input id="edStart" type="time"></div>
-    <div><label class="label" for="edEnd">종료</label><input id="edEnd" type="time"></div>
+    <div><label class="label" for="edStart">시작</label><input id="edStart" type="time" step="600"></div>
+    <div><label class="label" for="edEnd">종료</label><input id="edEnd" type="time" step="600"></div>
   </div>
+  <div class="field">
+    <label class="label" for="edPlace">근무지</label>
+    <input id="edPlace" type="text" placeholder="예: 레이크" autocomplete="off">
+    <div id="edPlaceChips" class="chips"></div>
+  </div>
+  <div class="field">
+    <label class="label" for="edMemo">메모 <span class="muted small">(선택)</span></label>
+    <input id="edMemo" type="text" autocomplete="off">
+  </div>
+  <div id="edCalRow" class="field" hidden>
+    <label class="label" for="edCal">저장할 캘린더</label>
+    <select id="edCal"></select>
+  </div>
+  <div class="preview-title">캘린더에 저장될 제목: <b id="edPreview"></b></div>
   <p id="edHint" class="small muted"></p>
   <p id="edMsg" class="small msg" hidden></p>
   <div class="row-btns end">
+    <button id="edDelete" class="btn danger" hidden>삭제</button>
+    <button id="edNotWork" class="btn" hidden>근무 아님</button>
+    <span class="spacer"></span>
     <button id="edCancel" class="btn">취소</button>
     <button id="edSave" class="btn primary">캘린더에 저장</button>
   </div>

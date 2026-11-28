@@ -83,6 +83,59 @@ public class CalendarBridge {
         }
     }
 
+    /** 새 일정을 만듭니다. 결과: {"ok":true,"id":123} */
+    @JavascriptInterface
+    public String insertEvent(double calendarId, double beginMs, double endMs, String title) {
+        try {
+            JSONObject res = new JSONObject();
+            if (!activity.hasWritePermission()) {
+                res.put("error", "no-permission");
+                return res.toString();
+            }
+            android.content.ContentValues v = new android.content.ContentValues();
+            v.put(CalendarContract.Events.CALENDAR_ID, (long) calendarId);
+            v.put(CalendarContract.Events.DTSTART, (long) beginMs);
+            v.put(CalendarContract.Events.DTEND, (long) endMs);
+            v.put(CalendarContract.Events.TITLE, title);
+            v.put(CalendarContract.Events.EVENT_TIMEZONE, java.util.TimeZone.getDefault().getID());
+            Uri created = activity.getContentResolver().insert(CalendarContract.Events.CONTENT_URI, v);
+            if (created == null) {
+                res.put("error", "not-created");
+            } else {
+                res.put("ok", true);
+                res.put("id", ContentUris.parseId(created));
+            }
+            return res.toString();
+        } catch (Exception e) {
+            return errorJson(e);
+        }
+    }
+
+    /** 일정을 지웁니다. 반복 일정은 지우지 않습니다. */
+    @JavascriptInterface
+    public String deleteEvent(double eventId) {
+        try {
+            JSONObject res = new JSONObject();
+            if (!activity.hasWritePermission()) {
+                res.put("error", "no-permission");
+                return res.toString();
+            }
+            Uri uri = ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, (long) eventId);
+            try (Cursor c = activity.getContentResolver().query(uri,
+                    new String[]{CalendarContract.Events.RRULE}, null, null, null)) {
+                if (c != null && c.moveToFirst() && !c.isNull(0) && !c.getString(0).isEmpty()) {
+                    res.put("error", "recurring");
+                    return res.toString();
+                }
+            }
+            int n = activity.getContentResolver().delete(uri, null, null);
+            res.put("ok", n > 0);
+            return res.toString();
+        } catch (Exception e) {
+            return errorJson(e);
+        }
+    }
+
     @JavascriptInterface
     public void openSettings() {
         activity.openAppSettings();
@@ -108,7 +161,9 @@ public class CalendarBridge {
                 CalendarContract.Calendars.CALENDAR_DISPLAY_NAME,
                 CalendarContract.Calendars.ACCOUNT_NAME,
                 CalendarContract.Calendars.CALENDAR_COLOR,
-                CalendarContract.Calendars.VISIBLE
+                CalendarContract.Calendars.VISIBLE,
+                CalendarContract.Calendars.CALENDAR_ACCESS_LEVEL,
+                CalendarContract.Calendars.IS_PRIMARY
         };
         ContentResolver cr = activity.getContentResolver();
         try (Cursor c = cr.query(CalendarContract.Calendars.CONTENT_URI, cols, null, null, null)) {
@@ -119,6 +174,8 @@ public class CalendarBridge {
                 o.put("account", c.isNull(2) ? "" : c.getString(2));
                 o.put("color", c.isNull(3) ? 0 : c.getInt(3));
                 o.put("visible", c.getInt(4) == 1);
+                o.put("writable", c.getInt(5) >= CalendarContract.Calendars.CAL_ACCESS_CONTRIBUTOR);
+                o.put("primary", !c.isNull(6) && c.getInt(6) == 1);
                 out.put(o);
             }
         } catch (Exception e) {

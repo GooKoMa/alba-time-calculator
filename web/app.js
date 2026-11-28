@@ -1,12 +1,14 @@
 // 알바시간계산기 화면과 계산.
-// 폰 앱에서는 window.AlbaNative 로 캘린더를 읽고/고치고, 브라우저에서는 예시 일정으로 미리보기합니다.
+// 근무시간은 캘린더 일정의 "제목"에서 읽습니다. 예: "9~18시 레이크", "12-18시 신성점".
+// 폰 앱에서는 window.AlbaNative 로 캘린더를 읽고/고치고/추가하며, 브라우저에서는 예시 일정으로 미리보기합니다.
 (function () {
   'use strict';
 
-  var WEB_VERSION = '1.1';
+  var WEB_VERSION = '1.2';
   var RELEASES_URL = 'https://github.com/GooKoMa/alba-time-calculator/releases/latest';
   var native = window.AlbaNative || null;
   var WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
+  var DAY = 86400000;
 
   // ---------- 저장 ----------
   function loadPref(key, fallback) {
@@ -23,13 +25,19 @@
   }
 
   var settings = loadPref('settings', {});
-  if (!Array.isArray(settings.favorites)) settings.favorites = [];
+  function ensure(key, def) { if (settings[key] == null || typeof settings[key] !== typeof def || Array.isArray(def) !== Array.isArray(settings[key])) settings[key] = def; }
+  ensure('favorites', []);
+  ensure('placeAlias', {});      // {"신성점": "신성"}
+  ensure('placeDistinct', []);   // ["신성|신성점"] 다른 곳이라고 답한 쌍
+  ensure('ignored', []);         // 근무가 아니라고 한 일정 id
   settings.wage = Number(settings.wage) || 0;
+  function persist() { savePref('settings', settings); }
+
   var mode = loadPref('mode', 'month');
   var anchor = startOfDay(new Date());
   var customFrom = null, customTo = null;
   var query = '';
-  var lastShifts = [];
+  var knownPlaces = [];
 
   // ---------- 날짜 도우미 ----------
   function startOfDay(d) { return new Date(d.getFullYear(), d.getMonth(), d.getDate()); }
@@ -38,8 +46,17 @@
   function ymd(d) { return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
   function parseYmd(s) { var p = s.split('-'); return new Date(+p[0], +p[1] - 1, +p[2]); }
   function pad(n) { return (n < 10 ? '0' : '') + n; }
-  function hm(d) { return pad(d.getHours()) + ':' + pad(d.getMinutes()); }
   function md(d) { return (d.getMonth() + 1) + '월 ' + d.getDate() + '일'; }
+  function mdw(d) { return md(d) + ' (' + WEEKDAYS[d.getDay()] + ')'; }
+
+  // 일정이 속한 날짜. 종일 일정은 UTC 자정으로 저장되므로 UTC 날짜를 씁니다.
+  function dateOf(ev) {
+    if (ev.allDay) {
+      var u = new Date(ev.begin);
+      return new Date(u.getUTCFullYear(), u.getUTCMonth(), u.getUTCDate());
+    }
+    return startOfDay(new Date(ev.begin));
+  }
 
   function currentRange() {
     if (mode === 'week') {
@@ -77,34 +94,115 @@
     return h + 'h' + m;
   }
   function fmtWon(n) { return Math.round(n).toLocaleString('ko-KR') + '원'; }
+  function clock(min) { // 분(0~) → "18:00", 24시 넘으면 "익일 02:00"
+    var next = min >= 1440 ? '익일 ' : '';
+    min = min % 1440;
+    return next + pad(Math.floor(min / 60)) + ':' + pad(min % 60);
+  }
+
+  // ---------- 제목 읽기 ----------
+  // "9~18시", "12-18시", "9시~18시", "9:30~18", "9시반-18시", "9시30분~18시 30분"
+  var TIME_RE = /(\d{1,2})(?:\s*(?::|시)\s*(\d{1,2}|반)\s*분?)?\s*시?\s*[~\-–—〜～]\s*(\d{1,2})(?:\s*(?::|시)\s*(\d{1,2}|반)\s*분?)?\s*시?/;
+
+  function parseTitle(title) {
+    title = title || '';
+    var m = TIME_RE.exec(title);
+    if (!m) return null;
+    var sh = +m[1], sm = m[2] === '반' ? 30 : (m[2] ? +m[2] : 0);
+    var eh = +m[3], em = m[4] === '반' ? 30 : (m[4] ? +m[4] : 0);
+    if (sh > 24 || eh > 24 || sm > 59 || em > 59) return null;
+    var start = sh * 60 + sm, end = eh * 60 + em;
+    if (end <= start) {
+      // "12~6시" 처럼 쓴 건 오후 6시로 보고, "22~6시" 처럼 밤을 넘기면 다음날로 봅니다.
+      if (eh < 12 && end + 720 > start) end += 720;
+      else end += 1440;
+    }
+    if (end - start > 20 * 60) return null;
+    var after = title.slice(m.index + m[0].length).replace(/^[\s,.:·\-]+/, '').trim();
+    var before = title.slice(0, m.index).replace(/[\s,.:·\-]+$/, '').trim();
+    var rest = after || before;
+    var words = rest ? rest.split(/\s+/) : [];
+    var sep = /-/.test(m[0]) ? '-' : '~';
+    return { start: start, end: end, place: words[0] || '', memo: words.slice(1).join(' '), sep: sep };
+  }
+
+  function canonicalPlace(p) {
+    var seen = 0;
+    while (p && settings.placeAlias[p] && seen++ < 5) p = settings.placeAlias[p];
+    return p;
+  }
+
+  // 9 → "9", 9:30 → "9시반", 9:10 → "9시10분" (끝 시간은 "18시")
+  function hm(min, isEnd) {
+    var h = Math.floor(min / 60), m = min % 60;
+    if (m === 30) return h + '시반';
+    if (m) return h + '시' + m + '분';
+    return isEnd ? h + '시' : String(h);
+  }
+  // 이용자가 쓰는 형식으로 제목 만들기: "9~18시 레이크 메모"
+  function buildTitle(start, end, place, memo, sep) {
+    var t = hm(start, false) + (sep || '~') + hm(end % 1440, true);
+    if (place) t += ' ' + place;
+    if (memo) t += ' ' + memo;
+    return t;
+  }
 
   // ---------- 캘린더 읽기 ----------
   function hasPermission() { return native ? native.hasPermission() : true; }
 
-  function readEvents(range) {
-    if (!native) return demoEvents(range);
+  function readEvents(from, to) {
+    if (!native) return demoEvents(from, to);
     try {
-      var r = JSON.parse(native.getEvents(range.start.getTime(), range.end.getTime()));
+      var r = JSON.parse(native.getEvents(from.getTime(), to.getTime()));
       return Array.isArray(r) ? r : [];
     } catch (e) { return []; }
   }
 
-  // 시간이 정해진 일정은 전부 셉니다. 종일 일정만 빠집니다.
-  function isShift(ev) {
-    return !ev.allDay && ev.end > ev.begin;
+  function readCalendars() {
+    if (!native) return [{ id: 2, name: '내 캘린더', account: 'samsung', writable: true }];
+    try { var r = JSON.parse(native.getCalendars()); return Array.isArray(r) ? r : []; }
+    catch (e) { return []; }
   }
-  function queryWords() {
-    return query.split(',').map(function (s) { return s.trim().toLowerCase(); }).filter(Boolean);
+
+  // 일정 → 근무(shift) 또는 확인 필요(check) 또는 무시
+  function classify(events) {
+    var shifts = [], unknown = [];
+    events.forEach(function (ev) {
+      if (settings.ignored.indexOf(ev.id) >= 0) return;
+      var p = parseTitle(ev.title);
+      var day = dateOf(ev);
+      if (p) {
+        shifts.push({
+          ev: ev, day: day, start: p.start, end: p.end, min: p.end - p.start,
+          rawPlace: p.place, place: canonicalPlace(p.place) || '(근무지 없음)', memo: p.memo, sep: p.sep
+        });
+      } else {
+        unknown.push({ ev: ev, day: day });
+      }
+    });
+    // 확인 필요: 숫자가 들어있거나 아는 근무지 이름이 들어있는데 시간을 못 읽은 일정
+    var places = {};
+    shifts.forEach(function (s) { if (s.rawPlace) { places[s.rawPlace] = 1; places[s.place] = 1; } });
+    knownPlaces.forEach(function (p) { places[p] = 1; });
+    var names = Object.keys(places).filter(function (p) { return p.length >= 2; });
+    var checks = unknown.filter(function (u) {
+      var t = u.ev.title || '';
+      if (/\d/.test(t)) return true;
+      return names.some(function (n) { return t.indexOf(n) >= 0 || t.indexOf(n.replace(/점$/, '')) >= 0; });
+    });
+    return { shifts: shifts, checks: checks };
   }
-  function matchesQuery(ev) {
-    var words = queryWords();
+
+  function matchesQuery(text) {
+    var words = query.split(',').map(function (s) { return s.trim().toLowerCase(); }).filter(Boolean);
     if (!words.length) return true;
-    var title = (ev.title || '').toLowerCase();
-    return words.some(function (w) { return title.indexOf(w) >= 0; });
+    text = (text || '').toLowerCase();
+    return words.some(function (w) { return text.indexOf(w) >= 0; });
   }
 
   // ---------- 그리기 ----------
   var $ = function (id) { return document.getElementById(id); };
+  function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
 
   function render() {
     var permitted = hasPermission();
@@ -128,39 +226,47 @@
       $('sumCount').textContent = '';
       $('sumPay').textContent = '권한을 허용하면 계산해요';
       $('sumPay').className = 'sum-pay empty';
+      $('placeSums').innerHTML = '';
       $('calendar').innerHTML = '';
+      $('checkCard').hidden = true;
+      $('mergeCard').hidden = true;
       $('dayList').innerHTML = '<div class="empty-msg">캘린더 권한을 허용하면 근무 일정이 여기 나와요.</div>';
       return;
     }
 
-    // 달력에 앞뒤 날짜도 보여주려고 조금 넓게 읽습니다.
+    // 달력에 앞뒤 날짜도 보여주고, 종일 일정의 시간대 차이도 감안해 넉넉히 읽습니다.
     var grid = gridRange(range);
-    var readFrom = grid.start < range.start ? grid.start : range.start;
-    var readTo = grid.end > range.end ? grid.end : range.end;
-    var all = readEvents({ start: readFrom, end: readTo }).filter(isShift).filter(matchesQuery)
-      .sort(function (a, b) { return a.begin - b.begin; });
-    lastShifts = all;
+    var from = addDays(grid.start < range.start ? grid.start : range.start, -1);
+    var to = addDays(grid.end > range.end ? grid.end : range.end, 1);
+    var res = classify(readEvents(from, to));
 
-    // 기간 안에서 "시작한" 근무만 셉니다. 자정을 넘긴 근무는 시작한 날에 들어갑니다.
-    var shifts = all.filter(function (ev) {
-      return ev.begin >= range.start.getTime() && ev.begin < range.end.getTime();
-    });
+    var inRange = function (x) { return x.day >= range.start && x.day < range.end; };
+    var allShifts = res.shifts.filter(function (s) { return matchesQuery(s.ev.title + ' ' + s.place); })
+      .sort(function (a, b) { return a.day - b.day || a.start - b.start; });
+    var shifts = allShifts.filter(inRange);
+    var checks = res.checks.filter(inRange).sort(function (a, b) { return a.day - b.day; });
+
+    rememberPlaces(res.shifts);
+    var calCount = {};
+    res.shifts.forEach(function (s) { calCount[s.ev.calendarId] = (calCount[s.ev.calendarId] || 0) + 1; });
+    var topCal = Object.keys(calCount).sort(function (a, b) { return calCount[b] - calCount[a]; })[0];
+    if (topCal != null) lastCalendarGuess = Number(topCal);
 
     var wage = settings.wage;
-    var totalMin = 0, days = {}, order = [];
-    shifts.forEach(function (ev) {
-      var b = new Date(ev.begin);
-      var min = (ev.end - ev.begin) / 60000;
-      totalMin += min;
-      var key = ymd(b);
-      if (!days[key]) { days[key] = { date: startOfDay(b), min: 0, items: [] }; order.push(key); }
-      days[key].min += min;
-      days[key].items.push(ev);
+    var totalMin = 0, days = {}, order = [], byPlace = {};
+    shifts.forEach(function (s) {
+      totalMin += s.min;
+      var key = ymd(s.day);
+      if (!days[key]) { days[key] = { date: s.day, min: 0, items: [] }; order.push(key); }
+      days[key].min += s.min;
+      days[key].items.push(s);
+      byPlace[s.place] = (byPlace[s.place] || { min: 0, n: 0 });
+      byPlace[s.place].min += s.min; byPlace[s.place].n += 1;
     });
 
-    $('searchNote').textContent = queryWords().length ? '· "' + query.trim() + '" 일정만' : '';
+    $('searchNote').textContent = query.trim() ? '· "' + query.trim() + '" 만' : '';
     $('sumHours').textContent = fmtMinutes(totalMin);
-    $('sumCount').textContent = shifts.length ? '근무 ' + order.length + '일 · 일정 ' + shifts.length + '개' : '';
+    $('sumCount').textContent = shifts.length ? '근무 ' + order.length + '일 · ' + shifts.length + '번' : '';
     if (wage > 0) {
       $('sumPay').textContent = fmtWon(totalMin / 60 * wage);
       $('sumPay').className = 'sum-pay';
@@ -169,59 +275,127 @@
       $('sumPay').className = 'sum-pay empty';
     }
 
-    renderCalendar(range, grid, all);
+    renderPlaceSums(byPlace, wage);
+    renderMerge(res.shifts);
+    renderChecks(checks);
+    renderCalendar(range, grid, allShifts, res.checks);
     renderList(shifts, days, order, wage);
+  }
+
+  function rememberPlaces(shifts) {
+    var changed = false;
+    shifts.forEach(function (s) {
+      if (s.place && s.place.charAt(0) !== '(' && knownPlaces.indexOf(s.place) < 0) { knownPlaces.push(s.place); changed = true; }
+    });
+    if (changed) savePref('places', knownPlaces);
+  }
+
+  function renderPlaceSums(byPlace, wage) {
+    var box = $('placeSums');
+    box.innerHTML = '';
+    var names = Object.keys(byPlace).sort(function (a, b) { return byPlace[b].min - byPlace[a].min; });
+    if (names.length < 2) return;
+    names.forEach(function (n) {
+      var row = el('div', 'place-row');
+      var l = el('span'); l.appendChild(el('b', null, n)); l.appendChild(document.createTextNode(' · ' + byPlace[n].n + '번'));
+      var r = el('span', null, fmtMinutes(byPlace[n].min) + (wage > 0 ? ' · ' + fmtWon(byPlace[n].min / 60 * wage) : ''));
+      row.appendChild(l); row.appendChild(r);
+      box.appendChild(row);
+    });
+  }
+
+  // 비슷한 근무지 이름(예: 신성 / 신성점)을 찾아 합칠지 물어봅니다.
+  function normPlace(p) { return p.replace(/\s/g, '').replace(/(지점|점)$/, '').toLowerCase(); }
+  function renderMerge(shifts) {
+    var card = $('mergeCard');
+    var count = {};
+    shifts.forEach(function (s) { if (s.place.charAt(0) !== '(') count[s.place] = (count[s.place] || 0) + 1; });
+    var names = Object.keys(count);
+    var pair = null;
+    for (var i = 0; i < names.length && !pair; i++) {
+      for (var j = i + 1; j < names.length && !pair; j++) {
+        var a = names[i], b = names[j], na = normPlace(a), nb = normPlace(b);
+        var similar = na === nb || (na.length >= 2 && nb.length >= 2 && (na.indexOf(nb) === 0 || nb.indexOf(na) === 0));
+        var key = [a, b].sort().join('|');
+        if (similar && settings.placeDistinct.indexOf(key) < 0) pair = [a, b];
+      }
+    }
+    if (!pair) { card.hidden = true; return; }
+    // 더 많이 쓴 이름(같으면 짧은 이름)으로 합칩니다.
+    pair.sort(function (x, y) { return (count[y] - count[x]) || (x.length - y.length); });
+    var keep = pair[0], drop = pair[1];
+    card.innerHTML = '';
+    var q = el('p', 'merge-q');
+    q.innerHTML = '';
+    q.appendChild(el('b', null, '"' + keep + '"'));
+    q.appendChild(document.createTextNode('과 '));
+    q.appendChild(el('b', null, '"' + drop + '"'));
+    q.appendChild(document.createTextNode(', 같은 근무지인가요? 같으면 "' + keep + '"(으)로 합쳐서 계산할게요. 캘린더 제목은 바뀌지 않아요.'));
+    card.appendChild(q);
+    var btns = el('div', 'row-btns');
+    var yes = el('button', 'btn primary', '같은 곳이에요');
+    yes.addEventListener('click', function () { settings.placeAlias[drop] = keep; persist(); render(); });
+    var no = el('button', 'btn', '다른 곳이에요');
+    no.addEventListener('click', function () { settings.placeDistinct.push([keep, drop].sort().join('|')); persist(); render(); });
+    btns.appendChild(yes); btns.appendChild(no);
+    card.appendChild(btns);
+    card.hidden = false;
+  }
+
+  function renderChecks(checks) {
+    $('checkCard').hidden = !checks.length;
+    $('checkCount').textContent = checks.length;
+    var box = $('checkList');
+    box.innerHTML = '';
+    checks.forEach(function (c) {
+      var row = el('div', 'check-item');
+      var t = el('div', 'ct');
+      t.appendChild(el('span', 'd', mdw(c.day)));
+      t.appendChild(document.createTextNode(c.ev.title || '(제목 없음)'));
+      var fix = el('button', 'btn primary', '고치기');
+      fix.addEventListener('click', function () { openEdit(c.ev, null, c.day); });
+      var ign = el('button', 'btn', '근무 아님');
+      ign.addEventListener('click', function () { settings.ignored.push(c.ev.id); persist(); render(); });
+      row.appendChild(t); row.appendChild(fix); row.appendChild(ign);
+      box.appendChild(row);
+    });
   }
 
   function renderList(shifts, days, order, wage) {
     var list = $('dayList');
     list.innerHTML = '';
     if (!shifts.length) {
-      list.innerHTML = '<div class="empty-msg">이 기간에 ' + (queryWords().length ? '찾는 ' : '') + '일정이 없어요.</div>';
+      list.innerHTML = '<div class="empty-msg">이 기간에 ' + (query.trim() ? '찾는 ' : '') + '근무가 없어요.<br>아래 ＋ 근무 추가로 바로 넣을 수 있어요.</div>';
       return;
     }
     order.forEach(function (key) {
       var d = days[key];
       var wd = d.date.getDay();
-      var el = document.createElement('div');
-      el.className = 'day';
-      el.id = 'day-' + key;
-      var head = document.createElement('div');
-      head.className = 'day-head';
-      var left = document.createElement('span');
-      left.textContent = md(d.date) + ' (' + WEEKDAYS[wd] + ')';
-      if (wd === 6) left.className = 'sat';
-      if (wd === 0) left.className = 'sun';
-      var right = document.createElement('span');
-      right.textContent = fmtMinutes(d.min) + (wage > 0 ? ' · ' + fmtWon(d.min / 60 * wage) : '');
+      var box = el('div', 'day');
+      box.id = 'day-' + key;
+      var head = el('div', 'day-head');
+      var left = el('span', wd === 6 ? 'sat' : wd === 0 ? 'sun' : '', mdw(d.date));
+      var right = el('span', null, fmtMinutes(d.min) + (wage > 0 ? ' · ' + fmtWon(d.min / 60 * wage) : ''));
       head.appendChild(left); head.appendChild(right);
-      el.appendChild(head);
-      d.items.forEach(function (ev) {
-        var b = new Date(ev.begin), e = new Date(ev.end);
-        var row = document.createElement('div');
-        row.className = 'shift';
+      box.appendChild(head);
+      d.items.forEach(function (s) {
+        var row = el('div', 'shift');
         row.setAttribute('role', 'button');
-        var t = document.createElement('span');
-        t.className = 't';
-        var nextDay = ymd(e) !== ymd(b) ? '익일 ' : '';
-        t.textContent = hm(b) + '~' + nextDay + hm(e) + '  ' + (ev.title || '(제목 없음)');
-        var v = document.createElement('span');
-        v.className = 'v';
-        v.textContent = fmtMinutes((ev.end - ev.begin) / 60000);
-        var pen = document.createElement('span');
-        pen.className = 'edit';
-        pen.textContent = '✎';
-        v.appendChild(pen);
+        var t = el('span', 't');
+        t.appendChild(document.createTextNode(clock(s.start) + '~' + clock(s.end) + '  '));
+        t.appendChild(el('span', 'place', s.place));
+        if (s.memo) t.appendChild(el('span', 'memo', ' ' + s.memo));
+        var v = el('span', 'v', fmtMinutes(s.min));
+        v.appendChild(el('span', 'edit', '✎'));
         row.appendChild(t); row.appendChild(v);
-        row.addEventListener('click', function () { openSheet(ev); });
-        el.appendChild(row);
+        row.addEventListener('click', function () { openEdit(s.ev, s, s.day); });
+        box.appendChild(row);
       });
-      list.appendChild(el);
+      list.appendChild(box);
     });
   }
 
   // ---------- 달력 ----------
-  // 기간이 시작하는 달을 일요일 시작 달력으로 보여줍니다.
   function gridRange(range) {
     var first = new Date(range.start.getFullYear(), range.start.getMonth(), 1);
     var start = addDays(first, -first.getDay());
@@ -230,58 +404,42 @@
     return { start: start, end: end, month: first };
   }
 
-  function renderCalendar(range, grid, shifts) {
+  function renderCalendar(range, grid, shifts, checks) {
     var box = $('calendar');
     box.innerHTML = '';
-    var perDay = {};
-    shifts.forEach(function (ev) {
-      var k = ymd(new Date(ev.begin));
-      perDay[k] = (perDay[k] || 0) + (ev.end - ev.begin) / 60000;
-    });
-    var head = document.createElement('div');
-    head.className = 'cal-head';
-    head.innerHTML = '<span class="cal-title"></span><span class="muted small">숫자는 근무시간</span>';
-    head.firstChild.textContent = grid.month.getFullYear() + '년 ' + (grid.month.getMonth() + 1) + '월';
+    var perDay = {}, warnDay = {};
+    shifts.forEach(function (s) { var k = ymd(s.day); perDay[k] = (perDay[k] || 0) + s.min; });
+    checks.forEach(function (c) { warnDay[ymd(c.day)] = true; });
+    var head = el('div', 'cal-head');
+    head.appendChild(el('span', 'cal-title', grid.month.getFullYear() + '년 ' + (grid.month.getMonth() + 1) + '월'));
+    head.appendChild(el('span', 'muted small', '숫자는 근무시간 · 빨간 !는 확인 필요'));
     box.appendChild(head);
-    var g = document.createElement('div');
-    g.className = 'cal-grid';
-    WEEKDAYS.forEach(function (w, i) {
-      var c = document.createElement('div');
-      c.className = 'cal-wd' + (i === 0 ? ' sun' : i === 6 ? ' sat' : '');
-      c.textContent = w;
-      g.appendChild(c);
-    });
+    var g = el('div', 'cal-grid');
+    WEEKDAYS.forEach(function (w, i) { g.appendChild(el('div', 'cal-wd' + (i === 0 ? ' sun' : i === 6 ? ' sat' : ''), w)); });
     var todayKey = ymd(new Date());
     for (var d = grid.start; d < grid.end; d = addDays(d, 1)) {
       (function (day) {
         var k = ymd(day);
-        var inRange = day >= range.start && day < range.end;
-        var cell = document.createElement('button');
+        var inR = day >= range.start && day < range.end;
         var cls = ['cal-day'];
-        if (!inRange) cls.push('out');
-        if (perDay[k] && inRange) cls.push('work');
+        if (!inR) cls.push('out');
+        if (perDay[k] && inR) cls.push('work');
         if (k === todayKey) cls.push('today');
         if (day.getDay() === 0) cls.push('sun');
         if (day.getDay() === 6) cls.push('sat');
-        cell.className = cls.join(' ');
-        var n = document.createElement('span');
-        n.className = 'n';
-        n.textContent = day.getDate();
-        cell.appendChild(n);
-        var h = document.createElement('span');
-        h.className = 'h';
-        h.textContent = perDay[k] && inRange ? fmtShort(perDay[k]) : '';
+        var cell = el('button', cls.join(' '));
+        cell.appendChild(el('span', 'n', day.getDate()));
+        var label = inR && perDay[k] ? fmtShort(perDay[k]) : '';
+        var h = el('span', 'h' + (inR && warnDay[k] && !perDay[k] ? ' warn' : ''), label + (inR && warnDay[k] ? (label ? ' !' : '!') : ''));
         cell.appendChild(h);
         cell.addEventListener('click', function () {
-          if (!inRange) {
-            // 다른 달 날짜를 누르면 그 달/주로 이동합니다.
-            if (mode !== 'custom') { anchor = day; render(); }
-            return;
-          }
+          if (!inR) { if (mode !== 'custom') { anchor = day; render(); } return; }
           var target = $('day-' + k);
           if (target) {
             target.scrollIntoView({ behavior: 'smooth', block: 'center' });
             target.classList.remove('flash'); void target.offsetWidth; target.classList.add('flash');
+          } else {
+            openAdd(day); // 근무 없는 날을 누르면 그날 근무 추가
           }
         });
         g.appendChild(cell);
@@ -297,72 +455,151 @@
     var q = query.trim();
     $('favBtn').hidden = !q || settings.favorites.indexOf(q) >= 0;
     settings.favorites.forEach(function (word) {
-      var chip = document.createElement('span');
-      chip.className = 'chip' + (q === word ? ' on' : '');
-      var label = document.createElement('span');
-      label.textContent = word;
+      var chip = el('span', 'chip' + (q === word ? ' on' : ''));
+      var label = el('span', null, word);
       label.style.cursor = 'pointer';
       label.addEventListener('click', function () {
         query = (q === word) ? '' : word;
         $('search').value = query;
         render();
       });
-      var x = document.createElement('button');
-      x.className = 'x';
+      var x = el('button', 'x', '×');
       x.setAttribute('aria-label', word + ' 지우기');
-      x.textContent = '×';
       x.addEventListener('click', function () {
         settings.favorites = settings.favorites.filter(function (w) { return w !== word; });
-        savePref('settings', settings);
-        render();
+        persist(); render();
       });
       chip.appendChild(label); chip.appendChild(x);
       box.appendChild(chip);
     });
-    if (!settings.favorites.length && !q) {
-      var hint = document.createElement('span');
-      hint.className = 'chip-hint';
-      hint.textContent = '검색어를 ☆ 저장하면 여기서 바로 눌러 찾을 수 있어요';
-      box.appendChild(hint);
-    }
+    if (!settings.favorites.length && !q) box.appendChild(el('span', 'chip-hint', '검색어를 ☆ 저장하면 여기서 바로 눌러 찾을 수 있어요'));
   }
 
-  // ---------- 일정 고치기 ----------
-  var editing = null, pendingSave = false;
+  // ---------- 근무 추가 / 고치기 ----------
+  var sheet = null; // { kind: 'add'|'edit', ev, shift, sep }
+  var pendingSave = false, deleteArmed = false;
 
-  function openSheet(ev) {
-    editing = ev;
-    var b = new Date(ev.begin), e = new Date(ev.end);
-    $('edTitle').value = ev.title || '';
-    $('edDate').value = ymd(b);
-    $('edStart').value = hm(b);
-    $('edEnd').value = hm(e);
+  function minutesOf(v) { var p = v.split(':'); return (+p[0]) * 60 + (+p[1]); }
+  function timeVal(min) { min = min % 1440; return pad(Math.floor(min / 60)) + ':' + pad(min % 60); }
+
+  function sheetTimes() {
+    var s = $('edStart').value, e = $('edEnd').value;
+    if (!s || !e) return null;
+    var start = minutesOf(s), end = minutesOf(e);
+    if (end <= start) end += 1440;
+    return { start: start, end: end };
+  }
+
+  function updatePreview() {
+    var t = sheetTimes();
+    var place = $('edPlace').value.trim();
+    $('edPreview').textContent = t ? buildTitle(t.start, t.end, place, $('edMemo').value.trim(), sheet && sheet.sep) : '-';
+    renderPlaceChips();
+  }
+
+  function renderPlaceChips() {
+    var box = $('edPlaceChips');
+    box.innerHTML = '';
+    var cur = $('edPlace').value.trim();
+    knownPlaces.filter(function (p) { return !settings.placeAlias[p]; }).slice(0, 8).forEach(function (p) {
+      var c = el('button', 'chip' + (cur === p ? ' on' : ''), p);
+      c.style.paddingRight = '12px';
+      c.addEventListener('click', function () { $('edPlace').value = p; updatePreview(); });
+      box.appendChild(c);
+    });
+  }
+
+  function openSheetCommon(title) {
+    $('sheetTitle').textContent = title;
     $('edMsg').hidden = true;
-    $('edMsg').className = 'small msg';
-    var canEdit = true;
+    deleteArmed = false;
+    $('edDelete').textContent = '삭제';
+    $('sheetBg').hidden = false;
+    $('sheet').hidden = false;
+    updatePreview();
+  }
+
+  function setSaveEnabled(ok) { $('edSave').disabled = !ok; $('edSave').style.opacity = ok ? 1 : 0.4; }
+
+  function openAdd(day) {
+    sheet = { kind: 'add', sep: '~' };
+    $('edOriginal').textContent = '';
+    $('edDate').value = ymd(day || startOfDay(new Date()));
+    var last = settings.lastShift || { start: 9 * 60, end: 18 * 60, place: knownPlaces[0] || '' };
+    $('edStart').value = timeVal(last.start);
+    $('edEnd').value = timeVal(last.end);
+    $('edPlace').value = last.place || '';
+    $('edMemo').value = '';
+    $('edDelete').hidden = true;
+    $('edNotWork').hidden = true;
+    // 저장할 캘린더
+    var cals = readCalendars().filter(function (c) { return c.writable !== false; });
+    var sel = $('edCal');
+    sel.innerHTML = '';
+    cals.forEach(function (c) {
+      var o = el('option', null, c.name + (c.account ? ' (' + c.account + ')' : ''));
+      o.value = c.id; sel.appendChild(o);
+    });
+    var pick = settings.saveCalendarId || guessCalendarId() || (cals.filter(function (c) { return c.primary; })[0] || cals[0] || {}).id;
+    if (pick != null) sel.value = String(pick);
+    $('edCalRow').hidden = cals.length < 2;
+    if (native && typeof native.insertEvent !== 'function') {
+      $('edHint').innerHTML = '';
+      $('edHint').appendChild(document.createTextNode('근무 추가는 새 앱 버전에서 돼요. '));
+      var a = el('a', null, '새 APK 받기'); a.href = RELEASES_URL;
+      $('edHint').appendChild(a);
+      setSaveEnabled(false);
+    } else {
+      $('edHint').textContent = '저장하면 삼성 캘린더에 위 제목으로 일정이 생겨요.';
+      setSaveEnabled(true);
+    }
+    openSheetCommon('근무 추가');
+  }
+
+  var lastCalendarGuess = null;
+  function guessCalendarId() { return lastCalendarGuess; }
+
+  function openEdit(ev, shift, day) {
+    sheet = { kind: 'edit', ev: ev, shift: shift, sep: shift ? shift.sep : '~' };
+    $('edOriginal').textContent = '지금 제목: ' + (ev.title || '(제목 없음)');
+    $('edDate').value = ymd(day);
+    $('edCalRow').hidden = true;
+    if (shift) {
+      $('edStart').value = timeVal(shift.start);
+      $('edEnd').value = timeVal(shift.end);
+      $('edPlace').value = shift.rawPlace;
+      $('edMemo').value = shift.memo;
+    } else {
+      // 못 읽은 일정: 근무지로 보이는 단어를 찾아 미리 넣어 둡니다.
+      $('edStart').value = '';
+      $('edEnd').value = '';
+      var t = ev.title || '';
+      var hit = knownPlaces.filter(function (p) { return t.indexOf(p) >= 0 || t.indexOf(p.replace(/점$/, '')) >= 0; })[0];
+      $('edPlace').value = hit || '';
+      $('edMemo').value = '';
+    }
+    $('edDelete').hidden = !(native ? typeof native.deleteEvent === 'function' : true) || ev.recurring;
+    $('edNotWork').hidden = false;
     if (ev.recurring) {
       $('edHint').textContent = '반복 일정이라 여기서 고치면 다른 날까지 바뀔 수 있어요. 삼성 캘린더에서 고쳐 주세요.';
-      canEdit = false;
+      setSaveEnabled(false);
     } else if (native && typeof native.updateEvent !== 'function') {
       $('edHint').innerHTML = '';
       $('edHint').appendChild(document.createTextNode('고치기는 새 앱 버전에서 돼요. '));
-      var a = document.createElement('a');
-      a.href = RELEASES_URL; a.textContent = '새 APK 받기';
+      var a = el('a', null, '새 APK 받기'); a.href = RELEASES_URL;
       $('edHint').appendChild(a);
-      canEdit = false;
+      setSaveEnabled(false);
     } else {
-      $('edHint').textContent = '저장하면 삼성 캘린더의 원래 일정이 바뀌어요. 종료가 시작보다 이르면 다음날로 봐요.';
+      $('edHint').textContent = '저장하면 삼성 캘린더의 원래 일정 제목과 날짜가 바뀌어요.';
+      setSaveEnabled(true);
     }
-    $('edSave').disabled = !canEdit;
-    $('edSave').style.opacity = canEdit ? 1 : 0.4;
-    $('sheetBg').hidden = false;
-    $('sheet').hidden = false;
+    openSheetCommon(shift ? '근무 고치기' : '확인 필요 고치기');
   }
 
   function closeSheet() {
     $('sheetBg').hidden = true;
     $('sheet').hidden = true;
-    editing = null;
+    sheet = null;
     pendingSave = false;
   }
 
@@ -372,40 +609,79 @@
     $('edMsg').hidden = false;
   }
 
-  function saveEdit() {
-    if (!editing) return;
-    var date = $('edDate').value, s = $('edStart').value, e = $('edEnd').value;
-    if (!date || !s || !e) { showSheetMsg('날짜와 시간을 모두 넣어 주세요.'); return; }
-    var day = parseYmd(date);
-    var sp = s.split(':'), ep = e.split(':');
-    var begin = new Date(day.getFullYear(), day.getMonth(), day.getDate(), +sp[0], +sp[1]);
-    var end = new Date(day.getFullYear(), day.getMonth(), day.getDate(), +ep[0], +ep[1]);
-    if (end <= begin) end = addDays(end, 1);
-    var title = $('edTitle').value.trim() || editing.title || '';
+  function needWrite() {
+    if (!native || native.hasWritePermission()) return false;
+    pendingSave = true;
+    showSheetMsg('캘린더에 저장하려면 수정 권한이 필요해요. 허용해 주세요.');
+    native.requestWritePermission();
+    return true;
+  }
 
+  function explain(res) {
+    if (res.error === 'recurring') return '반복 일정은 삼성 캘린더에서 고쳐 주세요.';
+    if (res.error === 'no-permission') return '수정 권한이 없어요. 휴대폰 설정 > 애플리케이션 > 알바시간계산기 > 권한에서 캘린더를 허용해 주세요.';
+    return '저장하지 못했어요. (' + (res.error || '알 수 없는 오류') + ')';
+  }
+
+  function call(fn) {
+    try { return JSON.parse(fn()); } catch (err) { return { error: String(err) }; }
+  }
+
+  function saveSheet() {
+    if (!sheet) return;
+    var date = $('edDate').value;
+    var t = sheetTimes();
+    var place = $('edPlace').value.trim();
+    if (!date || !t) { showSheetMsg('날짜와 시작·종료 시간을 넣어 주세요.'); return; }
+    if (!place) { showSheetMsg('근무지를 넣어 주세요.'); return; }
+    var day = parseYmd(date);
+    var title = buildTitle(t.start, t.end, place, $('edMemo').value.trim(), sheet.sep);
+    settings.lastShift = { start: t.start, end: t.end, place: place };
+    persist();
+
+    if (sheet.kind === 'add') {
+      var begin = day.getTime() + t.start * 60000, end = day.getTime() + t.end * 60000;
+      var calId = Number($('edCal').value);
+      if (!native) {
+        demoAdded.push({ id: 900000 + demoAdded.length, calendarId: calId, allDay: false, title: title, begin: begin, end: end });
+        closeSheet(); render(); return;
+      }
+      if (needWrite()) return;
+      settings.saveCalendarId = calId; persist();
+      var r = call(function () { return native.insertEvent(calId, begin, end, title); });
+      if (r.ok) { closeSheet(); render(); } else showSheetMsg(explain(r));
+      return;
+    }
+
+    // 고치기: 일정의 원래 시각/종일 여부는 그대로 두고 날짜만 옮기고 제목을 바꿉니다.
+    var ev = sheet.ev;
+    var delta = Math.round((day - dateOf(ev)) / DAY) * DAY;
+    var nb = ev.begin + delta, ne = ev.end + delta;
     if (!native) {
-      demoEdits[editing.id] = { begin: begin.getTime(), end: end.getTime(), title: title };
-      closeSheet(); render();
+      demoEdits[ev.id] = { begin: nb, end: ne, title: title };
+      closeSheet(); render(); return;
+    }
+    if (needWrite()) return;
+    var r2 = call(function () { return native.updateEvent(ev.id, nb, ne, title); });
+    if (r2.ok) {
+      settings.ignored = settings.ignored.filter(function (x) { return x !== ev.id; });
+      persist(); closeSheet(); render();
+    } else showSheetMsg(explain(r2));
+  }
+
+  function deleteSheet() {
+    if (!sheet || sheet.kind !== 'edit') return;
+    if (!deleteArmed) {
+      deleteArmed = true;
+      $('edDelete').textContent = '한 번 더 누르면 삭제';
+      showSheetMsg('삼성 캘린더에서도 이 일정이 지워져요.');
       return;
     }
-    if (!native.hasWritePermission()) {
-      pendingSave = true;
-      showSheetMsg('캘린더를 고치려면 수정 권한이 필요해요. 허용해 주세요.');
-      native.requestWritePermission();
-      return;
-    }
-    var res = {};
-    try { res = JSON.parse(native.updateEvent(editing.id, begin.getTime(), end.getTime(), title)); }
-    catch (err) { res = { error: String(err) }; }
-    if (res.ok) {
-      closeSheet(); render();
-    } else if (res.error === 'recurring') {
-      showSheetMsg('반복 일정은 삼성 캘린더에서 고쳐 주세요.');
-    } else if (res.error === 'no-permission') {
-      showSheetMsg('수정 권한이 없어요. 휴대폰 설정 > 애플리케이션 > 알바시간계산기 > 권한에서 캘린더를 허용해 주세요.');
-    } else {
-      showSheetMsg('저장하지 못했어요. (' + (res.error || '알 수 없는 오류') + ')');
-    }
+    var ev = sheet.ev;
+    if (!native) { demoEdits[ev.id] = { deleted: true }; closeSheet(); render(); return; }
+    if (needWrite()) return;
+    var r = call(function () { return native.deleteEvent(ev.id); });
+    if (r.ok) { closeSheet(); render(); } else showSheetMsg(explain(r));
   }
 
   // ---------- 입력 연결 ----------
@@ -416,17 +692,13 @@
       var digits = this.value.replace(/[^0-9]/g, '');
       settings.wage = digits ? Number(digits) : 0;
       this.value = digits ? settings.wage.toLocaleString('ko-KR') : '';
-      savePref('settings', settings);
-      render();
+      persist(); render();
     });
 
     $('search').addEventListener('input', function () { query = this.value; render(); });
     $('favBtn').addEventListener('click', function () {
       var q = query.trim();
-      if (q && settings.favorites.indexOf(q) < 0) {
-        settings.favorites.push(q);
-        savePref('settings', settings);
-      }
+      if (q && settings.favorites.indexOf(q) < 0) { settings.favorites.push(q); persist(); }
       render();
     });
 
@@ -449,26 +721,32 @@
     $('toDate').addEventListener('change', function () { if (this.value) { customTo = parseYmd(this.value); render(); } });
     $('refreshBtn').addEventListener('click', render);
 
+    $('addBtn').addEventListener('click', function () { openAdd(null); });
+    ['edStart', 'edEnd', 'edPlace', 'edMemo'].forEach(function (id) { $(id).addEventListener('input', updatePreview); });
     $('edCancel').addEventListener('click', closeSheet);
     $('sheetBg').addEventListener('click', closeSheet);
-    $('edSave').addEventListener('click', saveEdit);
+    $('edSave').addEventListener('click', saveSheet);
+    $('edDelete').addEventListener('click', deleteSheet);
+    $('edNotWork').addEventListener('click', function () {
+      if (!sheet || !sheet.ev) return;
+      settings.ignored.push(sheet.ev.id); persist(); closeSheet(); render();
+    });
 
     var asked = false;
-    $('permBtn').addEventListener('click', function () {
-      if (native) { asked = true; native.requestPermission(); }
-    });
+    $('permBtn').addEventListener('click', function () { if (native) { asked = true; native.requestPermission(); } });
     $('settingsBtn').addEventListener('click', function () { if (native) native.openSettings(); });
 
     window.onAlbaPermission = function (ok, write) {
       if (!ok && asked) $('settingsBtn').hidden = false;
       if (pendingSave) {
         pendingSave = false;
-        if (write) saveEdit();
+        if (write) saveSheet();
         else showSheetMsg('수정 권한이 없어서 저장하지 못했어요.');
+        return;
       }
       render();
     };
-    window.onAlbaResume = function () { if (!editing) render(); };
+    window.onAlbaResume = function () { if (!sheet) render(); };
   }
 
   function step(dir) {
@@ -478,30 +756,31 @@
   }
 
   // ---------- 미리보기용 예시 ----------
-  var demoEdits = {};
-  function demoEvents(range) {
+  var demoEdits = {}, demoAdded = [];
+  function demoEvents(from, to) {
     var out = [];
-    var patterns = [[18, 0, 23, 0], [10, 0, 15, 30], [12, 0, 20, 0], [19, 0, 26, 0]];
-    for (var d = new Date(range.start); d < range.end; d = addDays(d, 1)) {
-      var wd = d.getDay();
-      var id = Number(ymd(d).replace(/-/g, ''));
-      if (wd === 1 || wd === 3 || wd === 5 || wd === 6) {
-        var p = patterns[(d.getDate() + wd) % patterns.length];
-        out.push({
-          id: id, calendarId: 2, allDay: false, title: wd === 6 ? '편의점 알바' : '카페 알바',
-          begin: new Date(d.getFullYear(), d.getMonth(), d.getDate(), p[0], p[1]).getTime(),
-          end: new Date(d.getFullYear(), d.getMonth(), d.getDate(), p[2], p[3]).getTime()
-        });
+    var titles = ['9~18시 레이크', '9~16시 신성', '12-18시 신성점', '9-16시 신성', '9~16시 레이크 오픈'];
+    for (var d = new Date(from); d < to; d = addDays(d, 1)) {
+      var wd = d.getDay(), id = Number(ymd(d).replace(/-/g, ''));
+      var base = new Date(d.getFullYear(), d.getMonth(), d.getDate(), 10).getTime();
+      if (wd >= 1 && wd <= 5) {
+        var title = titles[(d.getDate() + wd) % titles.length];
+        if (d.getDate() === 17) title = '9~ 레이크';       // 오타 예시
+        if (d.getDate() === 19) title = '신성 오전';         // 시간 빠진 예시
+        out.push({ id: id, calendarId: 2, allDay: false, title: title, begin: base, end: base + 3600000 });
       }
+      if (wd === 2 && d.getDate() < 8) out.push({ id: id + 50000000, calendarId: 2, allDay: false, title: '3시 치과', begin: base, end: base + 3600000 });
     }
-    return out.map(function (ev) {
+    return out.concat(demoAdded).map(function (ev) {
       var e = demoEdits[ev.id];
       return e ? Object.assign({}, ev, e) : ev;
-    });
+    }).filter(function (ev) { return !ev.deleted; });
   }
 
   // ---------- 시작 ----------
   function start() {
+    knownPlaces = loadPref('places', []);
+    if (!Array.isArray(knownPlaces)) knownPlaces = [];
     $('previewBanner').hidden = !!native;
     var appV = native && native.appVersion ? ' · 앱 ' + native.appVersion() : '';
     $('footer').textContent = '화면 ' + WEB_VERSION + appV;
